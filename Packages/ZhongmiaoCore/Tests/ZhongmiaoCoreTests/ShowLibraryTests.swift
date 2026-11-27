@@ -120,6 +120,22 @@ struct ShowLibraryTests {
         #expect(library.next(now: now) == nil)
     }
 
+    @Test("近期窗口排除已散场场次，保留演出中和截止时刻前的未来场次")
+    func upcomingWindowFiltersEndedShows() {
+        let horizon = now.addingTimeInterval(7 * 86_400)
+        let library = ShowLibrary(items: [
+            make(id: "ended", startsIn: -6 * 3600),
+            make(id: "unknown-ended", startsIn: -4 * 3600, duration: nil),
+            make(id: "ongoing", startsIn: -3600, duration: 3 * 3600),
+            make(id: "today", startsIn: 3600),
+            make(id: "tomorrow", startsIn: 25 * 3600),
+            make(id: "boundary", startsIn: 7 * 86_400),
+            make(id: "later", startsIn: 8 * 86_400)
+        ])
+
+        #expect(library.upcoming(before: horizon, now: now).map(\.id) == ["ongoing", "today", "tomorrow"])
+    }
+
     @Test("recently 开演的场次仍然留在库里，但不再是 next")
     func ongoingShowIsUpcomingButNotNext() {
         let ongoing = Show(
