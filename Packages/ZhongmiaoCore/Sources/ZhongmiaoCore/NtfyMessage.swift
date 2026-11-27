@@ -1,11 +1,40 @@
 import Foundation
 
+/// ntfy 消息的附件。图片类型会作为通知缩略图投递。
+public struct NtfyAttachment: Codable, Sendable, Equatable {
+    public var name: String?
+    public var type: String?
+    public var size: Int?
+    public var expires: Int?
+    public var url: String?
+
+    public init(
+        name: String? = nil,
+        type: String? = nil,
+        size: Int? = nil,
+        expires: Int? = nil,
+        url: String? = nil
+    ) {
+        self.name = name
+        self.type = type
+        self.size = size
+        self.expires = expires
+        self.url = url
+    }
+
+    /// 只把图片挂到通知上。音频 / 视频附件通知横幅也展示不出来，没必要下载。
+    /// `type` 缺失时先按图片尝试，最终仍由 ImageIO 解码把关。
+    var isImage: Bool {
+        guard let type, !type.isEmpty else { return true }
+        return type.lowercased().hasPrefix("image/")
+    }
+}
+
 /// ntfy 的 JSON 消息（`/{topic}/json` 与 `/{topic}/json?poll=1&since=...` 通用）。
 ///
 /// 自托管 ntfy 既支持 SSE 实时流，也支持 `poll=1` 的一次性拉取 ——
 /// 后者正是"重连后补发"的可靠通道：没有长连接也不会丢事件。
 public struct NtfyMessage: Codable, Sendable, Equatable {
-
     /// ntfy 的事件名。普通消息与动作事件走同一个流，靠这个字段区分。
     public enum Event {
         /// 普通消息。
@@ -25,12 +54,14 @@ public struct NtfyMessage: Codable, Sendable, Equatable {
     public var priority: Int?
     public var tags: [String]?
     public var click: String?
+    /// 附件（ntfy 的 `attachment`）。图片会作为通知缩略图。
+    public var attachment: NtfyAttachment?
     /// 消息的稳定序列 id。服务端用它做更新 / 删除 / 标记已读；
     /// 当它与消息 id 相同时服务端会省略这个字段（普通消息通常如此）。
     public var sequenceID: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, time, event, topic, message, title, priority, tags, click
+        case id, time, event, topic, message, title, priority, tags, click, attachment
         case sequenceID = "sequence_id"
     }
 
@@ -44,6 +75,7 @@ public struct NtfyMessage: Codable, Sendable, Equatable {
         priority: Int? = nil,
         tags: [String]? = nil,
         click: String? = nil,
+        attachment: NtfyAttachment? = nil,
         sequenceID: String? = nil
     ) {
         self.id = id
@@ -55,6 +87,7 @@ public struct NtfyMessage: Codable, Sendable, Equatable {
         self.priority = priority
         self.tags = tags
         self.click = click
+        self.attachment = attachment
         self.sequenceID = sequenceID
     }
 
@@ -90,7 +123,16 @@ public struct NtfyMessage: Codable, Sendable, Equatable {
         let rawTime = time.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date()
         let resolvedTitle = (title?.isEmpty == false ? title! : (topic ?? "通知"))
         let resolvedBody = message ?? ""
-        let link = click.flatMap(URL.init(string:)) ?? fallbackURL
+        // `click` 可能是绝对地址，也可能只是站内路径。相对路径必须用 base 补齐，
+        // 否则点通知时 URLRequest 拿不到 scheme，页面打不开。
+        let rawClick = click?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let link: URL? = (rawClick ?? "").isEmpty
+            ? nil
+            : NotificationLink.resolve(rawClick, base: fallbackURL)
+        let icon: URL? = {
+            guard let attachment, attachment.isImage else { return nil }
+            return NotificationLink.resolve(attachment.url, base: fallbackURL)
+        }()
         let identifier = NotificationItem.makeID(
             serviceID: serviceID,
             eventID: id,
@@ -105,6 +147,7 @@ public struct NtfyMessage: Codable, Sendable, Equatable {
             body: resolvedBody,
             createdAt: rawTime,
             url: link,
+            iconURL: icon,
             priority: .fromNtfy(priority),
             source: .ntfy,
             ntfyMessageID: id,

@@ -156,6 +156,7 @@ extension Show {
             startsAt: base.startsAt,
             endsAt: base.endsAt ?? fallback.endsAt,
             url: base.url ?? fallback.url,
+            coverURL: base.coverURL ?? fallback.coverURL,
             source: base.source
         )
     }

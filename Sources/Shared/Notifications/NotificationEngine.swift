@@ -18,7 +18,10 @@ struct SyncTarget: Sendable, Hashable {
 struct SyncReport: Sendable {
     var isOnline = true
     var fetched = 0
+    /// 新增且会投递的条数。
     var inserted = 0
+    /// 首次同步时静默回填的历史条数：进收件箱，但不弹系统通知。
+    var backfilled = 0
     var delivered = 0
     /// 服务端广播的「已读」事件落到本地的条数。
     var readSynced = 0
@@ -36,11 +39,12 @@ struct SyncReport: Sendable {
             let pending = inserted > 0 ? "" : "（离线，\(delivered) 条已投递）"
             return "当前离线，恢复网络后自动补发\(pending)"
         }
-        if fetched == 0 && inserted == 0 && delivered == 0 && readSynced == 0 && failures.isEmpty {
+        if fetched == 0 && inserted == 0 && backfilled == 0 && delivered == 0 && readSynced == 0 && failures.isEmpty {
             return "已同步，没有新通知"
         }
         var parts: [String] = []
         if inserted > 0 { parts.append("新增 \(inserted) 条") }
+        if backfilled > 0 { parts.append("回填 \(backfilled) 条历史") }
         if delivered > 0 { parts.append("投递 \(delivered) 条") }
         if readSynced > 0 { parts.append("已读同步 \(readSynced) 条") }
         if let failureSummary { parts.append("失败：\(failureSummary)") }
@@ -107,70 +111,64 @@ actor NotificationEngine {
         let now = Date()
 
         if isOnline {
-            for target in targets {
+            // 先把每个目标要用的 since / 是否首次同步读出来。这些是 actor 状态，
+            // 必须在并发之前取好；网络请求本身不碰账本。
+            let plans = targets.map { plannedTarget(for: $0, lookback: lookback, now: now) }
+            // 网络请求并发：串行时一个卡住的服务会把后面所有服务拖住，
+            // 后台刷新的时间片根本不够。合并与写账本仍在下面串行进行。
+            let results = await Self.fetchAll(plans, feeds: feeds)
+            for result in results {
+                let target = result.plan.target
+                for (key, value) in result.failures {
+                    report.failures[key] = value
+                }
+
                 // 1) 应用自带的 JSON 通知流
-                if let path = target.feedPath, !path.isEmpty {
-                    let key = "\(target.serviceID)|feed"
-                    do {
-                        let since = ledger.fetchSince(serviceID: key, lookback: lookback)
-                        let items = try await feeds.fetchFeed(
-                            base: target.baseURL,
-                            path: path,
-                            serviceID: target.serviceID,
-                            since: since
-                        )
-                        report.fetched += items.count
-                        report.inserted += ledger.merge(items).inserted.count
-                        advanceCursor(key: key, newestAt: items.map(\.createdAt).max(), since: since, now: now)
-                    } catch {
-                        report.failures["\(target.serviceName) 通知流"] = Self.describe(error)
+                if let items = result.feed, let since = result.plan.feedSince {
+                    report.fetched += items.count
+                    mergeAndTrack(items, firstSync: result.plan.feedIsFirst, now: now, report: &report)
+                    if result.plan.feedIsFirst {
+                        // 首次回填可能跨多页：满页就保持静默，下一轮接着拉。
+                        ledger.setBackfilling("\(target.serviceID)|feed", result.feedMayHaveMore)
                     }
+                    advanceCursor(
+                        key: "\(target.serviceID)|feed",
+                        newestAt: items.map(\.createdAt).max(),
+                        since: since,
+                        now: now
+                    )
                 }
 
                 // 2) ntfy 主题（poll 模式，天然支持断线补发）
-                if let topic = target.ntfyTopic?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !topic.isEmpty,
-                   let ntfyBase = target.ntfyBaseURL {
-                    let key = "\(target.serviceID)|ntfy"
-                    do {
-                        let since = ledger.fetchSince(serviceID: key, lookback: lookback)
-                        let result = try await feeds.fetchNtfy(
-                            base: ntfyBase,
-                            topic: topic,
-                            serviceID: target.serviceID,
-                            since: since,
-                            token: target.ntfyToken
-                        )
-                        report.fetched += result.items.count
-                        report.inserted += ledger.merge(result.items).inserted.count
-                        // 服务端广播的「已读」：别处读过的消息，这里也标成已读。
-                        report.readSynced += ledger.markRead(
-                            ntfyTargets: result.clearedTargets,
-                            serviceID: target.serviceID
-                        )
-                        advanceCursor(key: key, newestAt: result.newestAt, since: since, now: now)
-                    } catch {
-                        report.failures["\(target.serviceName) ntfy"] = Self.describe(error)
-                    }
+                if let poll = result.ntfy, let since = result.plan.ntfySince {
+                    report.fetched += poll.items.count
+                    mergeAndTrack(poll.items, firstSync: result.plan.ntfyIsFirst, now: now, report: &report)
+                    // 服务端广播的「已读」：别处读过的消息，这里也标成已读。
+                    report.readSynced += ledger.markRead(
+                        ntfyTargets: poll.clearedTargets,
+                        serviceID: target.serviceID
+                    )
+                    advanceCursor(
+                        key: "\(target.serviceID)|ntfy",
+                        newestAt: poll.newestAt,
+                        since: since,
+                        now: now
+                    )
                 }
 
                 // 3) 推送中继历史（APNs 漏收的兜底）
-                if let relay = target.relayURL {
-                    let key = "\(target.serviceID)|relay"
-                    do {
-                        let since = ledger.fetchSince(serviceID: key, lookback: lookback)
-                        let items = try await feeds.fetchRelayEvents(
-                            relay: relay,
-                            secret: target.relaySecret,
-                            serviceID: target.serviceID,
-                            since: since
-                        )
-                        report.fetched += items.count
-                        report.inserted += ledger.merge(items).inserted.count
-                        advanceCursor(key: key, newestAt: items.map(\.createdAt).max(), since: since, now: now)
-                    } catch {
-                        report.failures["\(target.serviceName) 中继"] = Self.describe(error)
+                if let items = result.relay, let since = result.plan.relaySince {
+                    report.fetched += items.count
+                    mergeAndTrack(items, firstSync: result.plan.relayIsFirst, now: now, report: &report)
+                    if result.plan.relayIsFirst {
+                        ledger.setBackfilling("\(target.serviceID)|relay", result.relayMayHaveMore)
                     }
+                    advanceCursor(
+                        key: "\(target.serviceID)|relay",
+                        newestAt: items.map(\.createdAt).max(),
+                        since: since,
+                        now: now
+                    )
                 }
             }
         }
@@ -265,12 +263,163 @@ actor NotificationEngine {
         return snapshot()
     }
 
+    /// 清空收件箱。账本里只有通用通知；系统通知中心里只移除消息类别，
+    /// 演出提醒与原生接入提醒不受影响。
     func clearInbox() async -> NotificationSnapshot {
         ledger.remove()
         store.save(ledger)
         await scheduler.clearDelivered()
         await scheduler.setBadge(0)
         return snapshot()
+    }
+
+    // MARK: - 并发拉取
+
+    /// 一个目标展开后的请求计划。`since` 与"是否首次同步"都在 actor 内读好，
+    /// 交给并发任务时不再访问账本。
+    private struct PlannedTarget: Sendable {
+        let target: SyncTarget
+        let feedPath: String?
+        let feedSince: Date?
+        let feedIsFirst: Bool
+        let ntfyTopic: String?
+        let ntfySince: Date?
+        let ntfyIsFirst: Bool
+        let relaySince: Date?
+        let relayIsFirst: Bool
+    }
+
+    /// 一个目标并发拉取的结果。失败的通道为空，错误描述放在 `failures` 里。
+    private struct TargetFetch: Sendable {
+        let plan: PlannedTarget
+        var feed: [NotificationItem]?
+        var ntfy: FeedClients.NtfyPollResult?
+        var relay: [NotificationItem]?
+        /// 返回满页说明可能还有下一页，首次回填要继续保持静默。
+        var feedMayHaveMore = false
+        var relayMayHaveMore = false
+        var failures: [String: String] = [:]
+    }
+
+    private func plannedTarget(
+        for target: SyncTarget,
+        lookback: TimeInterval,
+        now: Date
+    ) -> PlannedTarget {
+        let feedPath = target.feedPath?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let topic = target.ntfyTopic?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasFeed = !(feedPath ?? "").isEmpty
+        let hasTopic = !(topic ?? "").isEmpty
+
+        let feedKey = "\(target.serviceID)|feed"
+        let ntfyKey = "\(target.serviceID)|ntfy"
+        let relayKey = "\(target.serviceID)|relay"
+
+        return PlannedTarget(
+            target: target,
+            feedPath: hasFeed ? feedPath : nil,
+            feedSince: hasFeed ? ledger.fetchSince(serviceID: feedKey, lookback: lookback, now: now) : nil,
+            feedIsFirst: hasFeed && (ledger.isBackfilling(feedKey) || !ledger.hasCursor(for: feedKey)),
+            ntfyTopic: hasTopic ? topic : nil,
+            ntfySince: hasTopic ? ledger.fetchSince(serviceID: ntfyKey, lookback: lookback, now: now) : nil,
+            ntfyIsFirst: hasTopic && !ledger.hasCursor(for: ntfyKey),
+            relaySince: target.relayURL != nil ? ledger.fetchSince(serviceID: relayKey, lookback: lookback, now: now) : nil,
+            relayIsFirst: target.relayURL != nil
+                && (ledger.isBackfilling(relayKey) || !ledger.hasCursor(for: relayKey))
+        )
+    }
+
+    /// 并发拉取所有目标。单个通道失败只记入 `failures`，不影响其它通道。
+    private nonisolated static func fetchAll(
+        _ plans: [PlannedTarget],
+        feeds: FeedClients
+    ) async -> [TargetFetch] {
+        guard !plans.isEmpty else { return [] }
+        return await withTaskGroup(of: TargetFetch.self) { group in
+            for plan in plans {
+                group.addTask { await fetch(plan, feeds: feeds) }
+            }
+            var results: [TargetFetch] = []
+            results.reserveCapacity(plans.count)
+            for await result in group {
+                results.append(result)
+            }
+            return results
+        }
+    }
+
+    private nonisolated static func fetch(_ plan: PlannedTarget, feeds: FeedClients) async -> TargetFetch {
+        var result = TargetFetch(plan: plan)
+
+        if let path = plan.feedPath, let since = plan.feedSince {
+            do {
+                let items = try await feeds.fetchFeed(
+                    base: plan.target.baseURL,
+                    path: path,
+                    serviceID: plan.target.serviceID,
+                    since: since
+                )
+                result.feed = items
+                result.feedMayHaveMore = items.count >= FeedClients.feedPageSize
+            } catch {
+                result.failures["\(plan.target.serviceName) 通知流"] = describe(error)
+            }
+        }
+
+        if let topic = plan.ntfyTopic,
+           let since = plan.ntfySince,
+           let base = plan.target.ntfyBaseURL {
+            do {
+                result.ntfy = try await feeds.fetchNtfy(
+                    base: base,
+                    topic: topic,
+                    serviceID: plan.target.serviceID,
+                    since: since,
+                    token: plan.target.ntfyToken
+                )
+            } catch {
+                result.failures["\(plan.target.serviceName) ntfy"] = describe(error)
+            }
+        }
+
+        if let relay = plan.target.relayURL, let since = plan.relaySince {
+            do {
+                let items = try await feeds.fetchRelayEvents(
+                    relay: relay,
+                    secret: plan.target.relaySecret,
+                    serviceID: plan.target.serviceID,
+                    since: since
+                )
+                result.relay = items
+                result.relayMayHaveMore = items.count >= FeedClients.relayPageSize
+            } catch {
+                result.failures["\(plan.target.serviceName) 中继"] = describe(error)
+            }
+        }
+
+        return result
+    }
+
+    /// 合并一批条目，并决定是否投递。
+    ///
+    /// 首次同步（该通道还没有游标）拉回来的是历史：静默回填——仍然进收件箱，
+    /// 但不弹系统通知。断线补发不受影响，照常投递。
+    private func mergeAndTrack(
+        _ items: [NotificationItem],
+        firstSync: Bool,
+        now: Date,
+        report: inout SyncReport
+    ) {
+        let merged = ledger.merge(items, now: now)
+        guard !merged.inserted.isEmpty else { return }
+        if firstSync {
+            for item in merged.inserted {
+                ledger.markDelivered(id: item.id, at: now)
+            }
+            report.backfilled += merged.inserted.count
+        } else {
+            report.inserted += merged.inserted.count
+        }
     }
 
     // MARK: - 内部
@@ -284,7 +433,7 @@ actor NotificationEngine {
         ledger.advanceCursor(serviceID: key, to: candidate)
     }
 
-    private static func describe(_ error: any Error) -> String {
+    private nonisolated static func describe(_ error: any Error) -> String {
         if let failure = error as? FeedClients.HTTPFailure {
             return failure.description
         }

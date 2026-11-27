@@ -52,6 +52,7 @@ GET /api/notifications?since=2026-10-24T05:00:00.000Z&limit=50
       "body": "今天有 3 个任务未完成",
       "createdAt": "2026-10-24T05:00:00Z",
       "url": "/tasks?due=today",
+      "iconUrl": "/icons/task.png",
       "priority": "active"
     }
   ],
@@ -64,8 +65,13 @@ GET /api/notifications?since=2026-10-24T05:00:00.000Z&limit=50
 - 按 `createdAt` **升序**返回；`since` 为开区间（严格大于）。
 - `id` 稳定且唯一。没有 `id` 时壳层用「时间 + 标题/正文指纹（FNV-1a）」兜底。
 - `url` 可为相对路径，壳层会拼到服务地址上。
+- `iconUrl`（可选）是通知右侧的缩略图，同样支持相对路径。壳层下载后统一转成
+  480px JPEG 作为通知附件；下载失败或格式不支持时通知照常弹出，只是没有图。
+  图片地址应无需额外登录即可访问（或使用带签名的临时地址）——壳层下载时不带
+  服务的登录 Cookie。
 - `priority`：`passive` / `active` / `time-sensitive`（也接受 `high`、`urgent`）。
-- 401/403 视为「需要登录」，记入日志但不重试。
+- 401/403 视为「需要登录」，记入日志但不重试；其余 4xx 同样不重试。
+  只有 429 与 5xx 会退避重试，避免令牌填错时每轮同步白等几秒。
 
 ## ntfy 轮询
 
@@ -75,6 +81,14 @@ GET <ntfy 地址>/<topic>/json?poll=1&since=<unix 秒>
 
 用 `poll=1` 而不是长连接：后台被系统挂起时 SSE 会断，而 poll 每次都能拿到「自游标以来」的全部消息，
 天然支持断线补发。`open` / `keepalive` 事件会被过滤；`priority` 1–2 → 静默，3 → 常规，4–5 → 时效。
+
+`click` 可以是绝对地址，也可以是相对路径；相对路径会用 ntfy 地址补齐，
+避免点通知时拿到一个没有 scheme、根本无法加载的相对 URL。点击 ntfy 通知始终进入
+原生消息列表并定位到对应主题与消息；`click` 作为展开后的“打开链接”操作保留。
+
+消息带 `attachment` 且 `type` 是 `image/*` 时，附件地址同样会作为通知缩略图：
+相对路径用 ntfy 地址补齐，非图片附件（PDF、音频等）直接忽略。
+图片下载失败不影响消息本身。
 
 ### 独立订阅（App 内一键订阅）
 
@@ -86,7 +100,7 @@ GET <ntfy 地址>/<topic>/json?poll=1&since=<unix 秒>
 
 - 游标键是 `ntfy:<topic>|ntfy`，多个主题各自推进，互不覆盖；
 - 去重键是 `ntfy:<topic>#<eventID>`，不同主题不会互吞；
-- 收件箱与通知副标题显示主题名，点击落到 ntfy 页面；
+- 收件箱与通知副标题显示主题名，点击进入原生 ntfy 消息列表并展开该条消息；
 - 订阅列表单独存 UserDefaults（`zhongmiao.ntfy.topics.v1`），不进 `AppSettings`，
   避免设置结构演进时把整份配置解码失败重置掉。
 
@@ -184,8 +198,12 @@ App 侧在「设置 → 推送中继」填 `https://zm-push.<你的域名>` 和�
 ```
 
 **游标**按通道独立：`shenshi|feed`、`shenshi|ntfy`、`shenshi|relay`。
-游标只前进不后退，且不超过当前时间。冷启动没有游标时回看 `设置 → 冷启动回看`（默认 24 小时），
-避免第一次打开就被历史消息淹没。
+游标只前进不后退，且不超过当前时间。冷启动没有游标时回看 `设置 → 冷启动回看`（默认 24 小时）。
+
+**首次同步静默回填**：某个通道还没有游标时，拉回来的历史条目仍然进收件箱，但直接标记为已投递，
+不弹系统通知——第一次配置 ntfy 主题或中继时不会一口气弹出几十条。有游标之后的断线补发照常投递。
+历史超过一页（通知流 50 条 / 中继 100 条）时会分轮拉完，期间一直保持静默，
+不会在第二轮把剩余历史当成新事件弹出。
 
 ## 投递与补发时序
 
@@ -196,14 +214,24 @@ App 侧在「设置 → 推送中继」填 `https://zm-push.<你的域名>` 和�
 
 恢复时（任一触发）：
   NWPathMonitor 重连 / 回到前台 / 用户授权 / 手动同步 / BGAppRefreshTask
-  → 按通道拉取 since=游标
+  → 各目标并发拉取 since=游标（单个目标内的通道顺序执行，账本合并在 actor 内串行）
   → merge 去重
   → pendingDelivery 按时间升序逐条投递
   → 标记 deliveredAt，推进游标，更新角标
 ```
 
+同步途中再次触发（典型是断网时发起、途中网络恢复）不会丢：当前这轮结束后会用最新的
+网络状态与设置补跑一次，手动同步优先。
+
 `pendingDelivery` 先投递**旧**的，保证用户看到的顺序与服务端一致；
 系统通知标识符就是事件键，所以重复投递不会产生重复条目。
+
+带 `iconUrl` / 图片 `attachment` 的条目会在投递前由 `ThumbnailStore` 下载、
+转成 480px JPEG 并挂成 `UNNotificationAttachment`。同一批最多 4 张并发下载；
+任何一张失败都只让那条通知少一张图，不阻塞整批投递。
+
+「清空收件箱」只移除通用消息通知（category `im.yufei.zhongmiao.message`），
+不会动同在一个通知中心里的演出提醒与原生接入提醒。
 
 ## 怎么验证
 
@@ -213,6 +241,11 @@ App 侧在「设置 → 推送中继」填 `https://zm-push.<你的域名>` 和�
 3. 打开飞行模式，杀进程重进，收件箱条目应显示「待补发」标签；关闭飞行模式 → 自动补发。
 4. 配好 ntfy 主题，往该主题发一条消息 → 前台同步后入库；`open`/`keepalive` 不应产生条目。
 5. 配好中继后 `POST /v1/test` → 设备收到推送；再 `GET /v1/events?since=...` 应能取回同一条。
+6. 首次配一个积压较多消息的 ntfy 主题 → 收件箱出现历史条目，但不连续弹通知；
+   日志应显示「回填 N 条历史」。
+7. feed 条目带 `iconUrl`、或 ntfy 消息带图片 `attachment` → 系统通知应有缩略图；
+   给一个不存在的图片地址 → 通知照常弹出，只是没有图。
+8. 清空收件箱后，已排程的演出提醒仍留在通知中心。
 
 ## 演出提醒（本地通知 + 灵动岛）
 
@@ -223,6 +256,7 @@ App 侧在「设置 → 推送中继」填 `https://zm-push.<你的域名>` 和�
 | :-- | :-- |
 | 数据源 | 幕间 `GET /api/records/upcoming`（Bearer `MJ_AUTH_TOKEN`）+ 系统日历（幕间 CalDAV，默认关闭，需在设置里显式开启后才申请读取权限） |
 | 缓存 | `ShowStore` → `~/Library/Application Support/Zhongmiao/shows.json` |
+| 封面 | `ThumbnailStore` → 下载并转成 480px JPEG，存 `Application Support/Zhongmiao/show-covers/` |
 | 排程 | `ShowScheduler` → `UNCalendarNotificationTrigger`，标识符 `show.<showID>` |
 | 灵动岛 | `ShowIslandController`，`pushType: nil`（完全不碰 APNs） |
 | 后台触发 | `StartShowIntent: LiveActivityIntent`，供快捷指令自动化调用 |
@@ -237,3 +271,10 @@ App 侧在「设置 → 推送中继」填 `https://zm-push.<你的域名>` 和�
 
 **与灵动岛的分工**：通知是保底（App 被杀也到点），岛是增强（最多常驻 8 小时、何时开由触发点决定）。
 两者可以取不同的提前量，默认通知 4 小时、岛 8 小时。
+
+**通知封面**：幕间 `upcoming` 的 `coverUrl` 只给可 HTTP 取到的地址；排程时
+`ThumbnailStore` 下载并统一转成 JPEG 缩略图（最长边 480px，单张下载上限 8MB），
+以 `UNNotificationAttachment` 挂到本地通知上。与通用通知共用同一条管线，
+缓存分区存放（演出 `show-covers/`，消息图标 `notification-icons/`）。没有封面、
+下载失败、格式不支持时通知照常发送，只是没有缩略图——封面永远不能成为提醒失败的原因。
+缓存保留 30 天，换封面会因 URL 变化生成新文件，旧文件在清理时回收。灵动岛仍不放封面（4KB 预算）。

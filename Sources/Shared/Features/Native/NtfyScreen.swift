@@ -4,6 +4,7 @@ import ZhongmiaoCore
 struct NtfyScreen: View {
 
     @Environment(AppModel.self) private var model
+    @Environment(\.nativeTarget) private var nativeTarget
 
     let service: ServiceDefinition
     let baseURL: URL
@@ -28,6 +29,7 @@ struct NtfyScreen: View {
     var body: some View {
         @Bindable var store = store
 
+        ScrollViewReader { proxy in
         List {
             if let state = bannerState {
                 Section {
@@ -59,6 +61,7 @@ struct NtfyScreen: View {
                 Section {
                     ForEach(store.visibleMessages, id: \.id) { message in
                         messageRow(message)
+                            .id(message.id)
                     }
                 } header: {
                     HStack {
@@ -85,6 +88,13 @@ struct NtfyScreen: View {
                 Text("原生只读浏览、搜索、标记已读与删除；发布消息仍在网页版。")
             }
         }
+        .onChange(of: store.expandedID) { _, newValue in
+            guard let newValue else { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                proxy.scrollTo(newValue, anchor: .center)
+            }
+        }
+        }
         .navigationTitle(service.name)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -100,9 +110,9 @@ struct NtfyScreen: View {
         .refreshable {
             await store.refresh()
         }
-        .task {
+        .task(id: nativeTarget?.identifier) {
             await store.loadCache()
-            await store.refreshIfNeeded()
+            await store.present(nativeTarget)
         }
         .task(id: store.query) {
             await store.search()

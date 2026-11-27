@@ -36,4 +36,12 @@ public struct RetryPolicy: Sendable, Equatable {
     public func shouldRetry(attempt: Int, limit: Int = 6) -> Bool {
         attempt < limit
     }
+
+    /// HTTP 状态码是否值得重试。
+    ///
+    /// 只有 429（限流）与 5xx（服务端临时故障）会因重试而改变结果；
+    /// 401/403/404 这类 4xx 再试多少次都一样，只会拖慢整轮同步。
+    public static func isRetryable(statusCode: Int) -> Bool {
+        statusCode == 429 || (500..<600).contains(statusCode)
+    }
 }

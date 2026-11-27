@@ -42,7 +42,7 @@ open Zhongmiao.xcodeproj
 命令行验证：
 
 ```bash
-# 1) 核心逻辑单测（141 个用例，不需要模拟器）
+# 1) 核心逻辑单测（198 个用例，不需要模拟器）
 cd Packages/ZhongmiaoCore && swift test
 
 # 2) 双端编译

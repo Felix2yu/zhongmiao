@@ -24,8 +24,9 @@
 - **本次新增** `GET /api/records/upcoming?days=14`（`internal/handlers/upcoming.go`）：
   只回未来场次（含「今天已开演的要剔除」）、按开演时间升序、上限 50 条、`days` 上限 90，
   并剔除 `已取消` / `未赴约`；字段精简为
-  `id / name / date(unix 秒) / duration(分钟) / address / city / seat / categoryName / artist_names`。
-  详情页深链是 `/records/{id}`。
+  `id / name / date(unix 秒) / duration(分钟) / address / city / seat / categoryName / artist_names / coverUrl`。
+  `coverUrl` 优先取缩略图，没有则退到原图；本地存储回 `/uploads/...`，S3 回完整公网地址，
+  data URI / 裸 base64 一律留空。详情页深链是 `/records/{id}`。
 - 鉴权（`cmd/mujian/main.go` 的 `authMiddleware`）：`Authorization: Bearer <token>`、`X-Auth-Token`、
   `?token=` 三选一；token 来自 `MJ_AUTH_TOKEN`，**为空时整站免鉴权**。401 返回 `{"error":"unauthorized"}`。
 - `Record` 关键字段：`id`、`name`、`date`（unix 秒）、`duration`（分钟，0 表示未知）、
@@ -277,6 +278,11 @@ plutil -extract 'zhongmiao\.settings\.v1' raw -o - "$PLIST" | base64 --decode
 9. **拥有该活动的 App 在前台时，系统不显示它的岛**。真机实测：App 打开着时顶部一个
    彩色像素都没有；切到 Safari 后立刻出现紫色图标 + 倒计时。这对本功能是好事——
    用户已经在 App 里了，本来也不需要岛。
+10. **通知封面**：幕间 `upcoming` 增返 `coverUrl`（缩略图优先，S3 公网地址原样返回，
+    data URI / 裸 base64 留空）；众妙排程时由 `ThumbnailStore` 下载并转成 JPEG
+    （最长边 480px）挂成 `UNNotificationAttachment`。灵动岛仍不放图（4KB 预算，见第 4 节第 3 条）。
+    下载失败、没有封面或格式不支持时静默降级为纯文字通知；缓存放
+    `Application Support/Zhongmiao/show-covers/`，保留 30 天。
 
 ## 13. 真机验证（iPhone Air / iPhone18,4 / iOS 27.1）
 
@@ -356,6 +362,8 @@ python3 -c "from PIL import Image; ..."   # 统计顶部紫色 (202,67,234) 像�
    这是主力触发路径，宿主无法代建。注意后台跑 `LiveActivityIntent` 时 App 不在前台，
    `Activity.request` 是否放行，只能实测——若被拒，现象是自动化执行了但岛不出现。
 2. **锁屏卡片与展开态**：长按岛展开，确认剧名/场馆/座位/底栏布局。
+3. **通知封面**：找一场有海报、开演不足 4 小时的演出，确认本地通知的横幅/展开态里
+   出现封面缩略图；再找一场没有封面的，确认仍能正常收到纯文字提醒。
 
 ## 14. 签名续期：免费账号的 7 天
 

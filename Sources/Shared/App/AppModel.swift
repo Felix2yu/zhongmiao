@@ -32,6 +32,8 @@ final class AppModel {
     private(set) var snapshot: NotificationSnapshot = .empty
     private(set) var health: [String: ServiceHealth] = [:]
     private(set) var isSyncing = false
+    /// 同步途中又被触发时记下原因，当前这轮结束后补跑一次。
+    private var pendingSyncReason: String?
     private(set) var isProbing = false
     private(set) var lastReport: SyncReport?
     private(set) var authorization: UNAuthorizationStatus = .notDetermined
@@ -267,6 +269,14 @@ final class AppModel {
         if let error = outcome.apiError { appendLog("幕间演出拉取失败：\(error)") }
         if let error = outcome.calendarError { appendLog("日历读取失败：\(error)") }
 
+        // 封面链路的第一段：后端到底有没有返回 coverUrl。
+        // 没有这行日志时，「后端没给地址」和「下载失败」看起来完全一样。
+        let mujianShows = shows.filter { $0.source == .mujian }
+        if settings.showsUseMujianAPI, !mujianShows.isEmpty, outcome.apiError == nil {
+            let withCover = mujianShows.filter { $0.coverURL != nil }.count
+            appendLog("幕间演出：\(mujianShows.count) 场，\(withCover) 场带封面")
+        }
+
         // 权限在系统设置里被收回时，不能留下「开关开着但读不到」的假状态。
         if outcome.calendarAccessDenied {
             updateSettings { $0.showsUseCalendar = false }
@@ -309,7 +319,13 @@ final class AppModel {
     /// 把当前缓存重排成系统通知。提前量或开关变动后单独调用即可，无需重新联网。
     func syncShowReminders() async {
         guard settings.showsEnabled else { return }
-        await showScheduler.sync(shows, lead: settings.showsReminderLead)
+        let outcome = await showScheduler.sync(shows, lead: settings.showsReminderLead)
+        // 只在真的排了新提醒时记录，避免每次刷新都刷一条。
+        if outcome.scheduled > 0 {
+            appendLog(
+                "演出提醒：排程 \(outcome.scheduled) 条，封面 \(outcome.coversReady)/\(outcome.coversRequested)"
+            )
+        }
     }
 
     /// 演出通知上的按钮。
@@ -499,21 +515,35 @@ final class AppModel {
     }
 
     func syncNow(reason: String = "手动") {
-        guard !isSyncing else { return }
+        guard !isSyncing else {
+            // 同步途中又被触发——典型是断网时发起、途中网络恢复。直接 return 会把
+            // 这次补拉丢掉，用户要等到下次打开 App 才收到通知。记下来，等当前这轮
+            // 结束后用最新的网络状态和设置补跑一次。手动同步优先级最高。
+            if reason == "手动" || pendingSyncReason == nil {
+                pendingSyncReason = reason
+            }
+            return
+        }
         isSyncing = true
-        let targets = buildTargets()
-        let online = network.isOnline
-        let lookback = settings.lookbackHours
 
         Task {
-            let result = await engine.sync(targets: targets, isOnline: online, lookbackHours: lookback)
-            snapshot = result.snapshot
-            lastReport = result.report
-            isSyncing = false
-            appendLog("同步（\(reason)）：\(result.report.summaryText)")
-            if reason == "手动" || result.report.inserted > 0 {
-                toast = result.report.summaryText
+            var nextReason: String? = reason
+            while let currentReason = nextReason {
+                // 每轮都重新取：补跑时要拿恢复后的在线状态与最新设置。
+                let targets = buildTargets()
+                let online = network.isOnline
+                let lookback = settings.lookbackHours
+                let result = await engine.sync(targets: targets, isOnline: online, lookbackHours: lookback)
+                snapshot = result.snapshot
+                lastReport = result.report
+                appendLog("同步（\(currentReason)）：\(result.report.summaryText)")
+                if currentReason == "手动" || result.report.inserted > 0 {
+                    toast = result.report.summaryText
+                }
+                nextReason = pendingSyncReason
+                pendingSyncReason = nil
             }
+            isSyncing = false
         }
     }
 
@@ -588,12 +618,28 @@ final class AppModel {
     }
 
     private func handleNotificationOpen(serviceID: String, urlString: String?, target: NativeTarget?) {
-        // 独立订阅的主题没有应用页，统一落到 ntfy。
+        if let target, target.kind.hasPrefix("ntfy-") {
+            pendingRoute = Route(serviceID: "ntfy", target: target)
+            appendLog("打开 ntfy 原生消息：\(target.identifier)")
+            return
+        }
+        if let topic = NtfyTopic.topic(fromServiceID: serviceID) {
+            pendingRoute = Route(
+                serviceID: "ntfy",
+                target: NativeTarget(kind: "ntfy-topic", identifier: topic)
+            )
+            appendLog("打开 ntfy 原生主题：\(topic)")
+            return
+        }
+
         let routeID = ServiceDisplay.routeServiceID(for: serviceID)
         guard ServiceCatalog.service(id: routeID) != nil else { return }
-        let url = urlString.flatMap { raw -> URL? in
+        var url = urlString.flatMap { raw -> URL? in
             guard !raw.isEmpty else { return nil }
             return URL(string: raw)
+        }
+        if let ntfyBase = resolvedNtfyBase(), url == ntfyBase, serviceID != "ntfy" {
+            url = nil
         }
         pendingRoute = Route(serviceID: routeID, url: url, target: target)
         appendLog("打开通知：\(routeID)")
@@ -687,10 +733,14 @@ final class AppModel {
 
     func openNotification(_ item: NotificationItem) {
         markRead(item)
-        pendingRoute = Route(
-            serviceID: ServiceDisplay.routeServiceID(for: item.serviceID),
-            url: item.url
-        )
+        if item.source == .ntfy {
+            pendingRoute = Route(serviceID: "ntfy", target: item.ntfyNativeTarget)
+        } else {
+            pendingRoute = Route(
+                serviceID: ServiceDisplay.routeServiceID(for: item.serviceID),
+                url: item.url
+            )
+        }
     }
 
     // MARK: - 设置

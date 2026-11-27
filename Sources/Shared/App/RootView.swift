@@ -117,12 +117,14 @@ struct RootView: View {
     private func destination(for route: AppModel.Route) -> some View {
         if let service = ServiceCatalog.service(id: route.serviceID), let url = model.url(for: route) {
             let preference = model.integrations.preference(for: service.id)
-            let destination = IntegrationRouter.resolve(
-                serviceID: service.id,
-                hasExplicitURL: route.url != nil,
-                preferWeb: route.preferWeb || preference.preferWeb,
-                hasNativeTarget: route.target != nil
-            )
+            let destination = route.target?.kind.hasPrefix("ntfy-") == true
+                ? IntegrationDestination.native
+                : IntegrationRouter.resolve(
+                    serviceID: service.id,
+                    hasExplicitURL: route.url != nil,
+                    preferWeb: route.preferWeb || preference.preferWeb,
+                    hasNativeTarget: route.target != nil
+                )
             switch destination {
             case .native:
                 NativeServiceScreen(service: service, target: route.target)

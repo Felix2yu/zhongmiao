@@ -41,6 +41,8 @@ public struct NotificationItem: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: Date
     /// 点击后要打开的页面。
     public var url: URL?
+    /// 通知缩略图的远程地址（可选）。投递前由壳层下载并转成本地 JPEG 附件。
+    public var iconURL: URL?
     public var priority: Priority
     public var source: Source
     public var isRead: Bool
@@ -62,6 +64,7 @@ public struct NotificationItem: Codable, Identifiable, Hashable, Sendable {
         body: String,
         createdAt: Date,
         url: URL? = nil,
+        iconURL: URL? = nil,
         priority: Priority = .active,
         source: Source = .feed,
         isRead: Bool = false,
@@ -77,6 +80,7 @@ public struct NotificationItem: Codable, Identifiable, Hashable, Sendable {
         self.body = body
         self.createdAt = createdAt
         self.url = url
+        self.iconURL = iconURL
         self.priority = priority
         self.source = source
         self.isRead = isRead
@@ -100,6 +104,17 @@ public struct NotificationItem: Codable, Identifiable, Hashable, Sendable {
     /// 标记已读请求要用的目标 id：优先序列 id，其次消息 id。
     public var ntfyTargetID: String? {
         NtfyActionID.targetID(sequenceID: ntfySequenceID, messageID: ntfyMessageID)
+    }
+
+    /// ntfy 通知点击后要定位的原生主题与消息。
+    public var ntfyNativeTarget: NativeTarget? {
+        guard source == .ntfy,
+              let topic = NtfyTopic.normalized(ntfyTopic ?? "")
+        else { return nil }
+        if let messageID = ntfyMessageID, !messageID.isEmpty {
+            return NativeTarget(kind: "ntfy-message", identifier: "\(topic)/\(messageID)")
+        }
+        return NativeTarget(kind: "ntfy-topic", identifier: topic)
     }
 
     /// 生成稳定去重键：优先使用服务端事件 id，否则用内容指纹。

@@ -14,9 +14,14 @@ final class NotificationScheduler: @unchecked Sendable {
     static let categoryIdentifier = "im.yufei.zhongmiao.message"
 
     private let center: UNUserNotificationCenter
+    private let thumbnails: ThumbnailStore
 
-    init(center: UNUserNotificationCenter = .current()) {
+    init(
+        center: UNUserNotificationCenter = .current(),
+        thumbnails: ThumbnailStore = .shared
+    ) {
         self.center = center
+        self.thumbnails = thumbnails
     }
 
     func authorizationStatus() async -> UNAuthorizationStatus {
@@ -74,6 +79,13 @@ final class NotificationScheduler: @unchecked Sendable {
     /// 不会在通知中心堆出多条重复通知。
     func deliver(_ items: [NotificationItem], serviceNames: [String: String]) async -> DeliveryOutcome {
         var outcome = DeliveryOutcome()
+        guard !items.isEmpty else { return outcome }
+
+        // 先把缩略图准备好再逐条投递：若等到 `center.add` 时才下载，
+        // 整批投递会被网络串行拖住，失败也只能事后才知道。
+        // 没有图标或下载失败的条目照常投递，只是不带附件。
+        let icons = await Self.prepareIcons(items, store: thumbnails)
+
         for item in items {
             let content = UNMutableNotificationContent()
             content.title = item.title
@@ -81,11 +93,25 @@ final class NotificationScheduler: @unchecked Sendable {
             content.subtitle = serviceNames[item.serviceID] ?? ""
             content.threadIdentifier = item.serviceID
             content.categoryIdentifier = Self.categoryIdentifier
-            content.userInfo = [
+            var userInfo: [AnyHashable: Any] = [
                 "itemID": item.id,
                 "serviceID": item.serviceID,
                 "url": item.url?.absoluteString ?? ""
             ]
+            if let target = item.ntfyNativeTarget {
+                for (key, value) in NativeTargetKeys.userInfo(for: target) {
+                    userInfo[key] = value
+                }
+            }
+            content.userInfo = userInfo
+            if let iconURL = icons[item.id],
+               let attachment = try? UNNotificationAttachment(
+                   identifier: "icon",
+                   url: iconURL,
+                   options: nil
+               ) {
+                content.attachments = [attachment]
+            }
             switch item.priority {
             case .passive:
                 content.interruptionLevel = .passive
@@ -105,11 +131,60 @@ final class NotificationScheduler: @unchecked Sendable {
                 outcome.failed += 1
             }
         }
+        await thumbnails.pruneIfNeeded()
         return outcome
     }
 
+    /// 并发准备缩略图，但限制同时下载的数量：一次授权后补发几百条时，
+    /// 无上限的并发会把网络和后台时间片一起打满。
+    private static func prepareIcons(
+        _ items: [NotificationItem],
+        store: ThumbnailStore
+    ) async -> [String: URL] {
+        let candidates = items.compactMap { item -> (id: String, url: URL)? in
+            guard let iconURL = item.iconURL else { return nil }
+            return (item.id, iconURL)
+        }
+        guard !candidates.isEmpty else { return [:] }
+
+        var icons: [String: URL] = [:]
+        let batchSize = 4
+        var start = 0
+        while start < candidates.count {
+            let end = min(start + batchSize, candidates.count)
+            let batch = candidates[start..<end]
+            await withTaskGroup(of: (String, URL?).self) { group in
+                for candidate in batch {
+                    group.addTask {
+                        (
+                            candidate.id,
+                            await store.attachmentCopy(
+                                for: candidate.url,
+                                namespace: .notifications
+                            )
+                        )
+                    }
+                }
+                for await (id, fileURL) in group {
+                    if let fileURL { icons[id] = fileURL }
+                }
+            }
+            start = end
+        }
+        return icons
+    }
+
+    /// 只清通用消息通知。
+    ///
+    /// 之前用 `removeAllDeliveredNotifications()`，会把同在一个通知中心的演出提醒与
+    /// 原生接入提醒一起清掉——用户只是清空收件箱，不该把「今晚开演」也弄丢。
     func clearDelivered() async {
-        center.removeAllDeliveredNotifications()
+        let delivered = await center.deliveredNotifications()
+        let ids = delivered
+            .filter { $0.request.content.categoryIdentifier == Self.categoryIdentifier }
+            .map(\.request.identifier)
+        guard !ids.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: ids)
     }
 
     func setBadge(_ count: Int) async {

@@ -21,19 +21,27 @@ public struct NotificationLedger: Codable, Sendable {
     public private(set) var items: [NotificationItem]
     /// serviceID → 已同步到的时间点。
     public private(set) var cursors: [String: Date]
+    /// 仍在首次回填的通道键。它们拉回来的历史继续静默入库，直到某次不足一页。
+    public private(set) var backfilling: Set<String>
     /// 收件箱上限，超出后按策略淘汰。
     public var capacity: Int
 
-    public init(items: [NotificationItem] = [], cursors: [String: Date] = [:], capacity: Int = 500) {
+    public init(
+        items: [NotificationItem] = [],
+        cursors: [String: Date] = [:],
+        capacity: Int = 500,
+        backfilling: Set<String> = []
+    ) {
         self.items = items
         self.cursors = cursors
         self.capacity = max(50, capacity)
+        self.backfilling = backfilling
     }
 
     // MARK: - Codable（capacity 兼容旧数据）
 
     private enum CodingKeys: String, CodingKey {
-        case items, cursors, capacity
+        case items, cursors, capacity, backfilling
     }
 
     public init(from decoder: any Decoder) throws {
@@ -41,6 +49,7 @@ public struct NotificationLedger: Codable, Sendable {
         items = try container.decodeIfPresent([NotificationItem].self, forKey: .items) ?? []
         cursors = try container.decodeIfPresent([String: Date].self, forKey: .cursors) ?? [:]
         capacity = try container.decodeIfPresent(Int.self, forKey: .capacity) ?? 500
+        backfilling = try container.decodeIfPresent(Set<String>.self, forKey: .backfilling) ?? []
     }
 
     // MARK: - 合并
@@ -140,6 +149,28 @@ public struct NotificationLedger: Codable, Sendable {
         cursors[serviceID]
     }
 
+    /// 该通道是否已经建立过游标。
+    ///
+    /// 首次同步没有游标，拉回来的是"历史"而不是"断线期间的新事件"；
+    /// 调用方据此静默回填，避免第一次配置主题或中继就被几十条通知淹没。
+    public func hasCursor(for serviceID: String) -> Bool {
+        cursors[serviceID] != nil
+    }
+
+    /// 该通道是否仍在首次回填（历史可能分页，尚未拉完）。
+    public func isBackfilling(_ serviceID: String) -> Bool {
+        backfilling.contains(serviceID)
+    }
+
+    /// 标记通道进入或退出首次回填。
+    public mutating func setBackfilling(_ serviceID: String, _ value: Bool) {
+        if value {
+            backfilling.insert(serviceID)
+        } else {
+            backfilling.remove(serviceID)
+        }
+    }
+
     /// 游标只前进不后退；返回是否真的推进。
     @discardableResult
     public mutating func advanceCursor(serviceID: String, to date: Date) -> Bool {
@@ -159,10 +190,14 @@ public struct NotificationLedger: Codable, Sendable {
         guard let serviceID else {
             items.removeAll()
             cursors.removeAll()
+            backfilling.removeAll()
             return
         }
         items.removeAll { $0.serviceID == serviceID }
-        cursors[serviceID] = nil
+        // 游标键带通道后缀（`serviceID|feed`），不能只删精确匹配的那一个。
+        let channelPrefix = "\(serviceID)|"
+        cursors = cursors.filter { $0.key != serviceID && !$0.key.hasPrefix(channelPrefix) }
+        backfilling = backfilling.filter { $0 != serviceID && !$0.hasPrefix(channelPrefix) }
     }
 
     /// 删除单条。

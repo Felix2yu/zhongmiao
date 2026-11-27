@@ -9,6 +9,11 @@ import ZhongmiaoCore
 /// - **relay**：自建推送中继的历史事件接口，用于 APNs 已推过但 App 没收到时的补发。
 struct FeedClients: Sendable {
 
+    /// 通用通知流单页条数；返回满页说明可能还有下一页。
+    static let feedPageSize = 50
+    /// 推送中继单页上限（与服务端 `eventPageSize` 一致）。
+    static let relayPageSize = 100
+
     struct HTTPFailure: Error, Sendable, CustomStringConvertible {
         let status: Int
         let url: URL
@@ -81,23 +86,45 @@ struct FeedClients: Sendable {
     }
 
     /// 有限次重试；失败后交给下一次同步，不阻塞其它服务。
+    ///
+    /// 只重试"再试一次可能成功"的错误：网络抖动、429、5xx。
+    /// 4xx（尤其是 401/403）重试没有意义，只会让令牌填错时每轮同步白等几秒；
+    /// 任务被系统取消时也立刻退出，不把后台时间片浪费在必然失败的请求上。
     func withRetry<T: Sendable>(
         attempts: Int = 3,
         _ operation: @Sendable () async throws -> T
     ) async throws -> T {
         var lastError: any Error?
         for attempt in 1...max(1, attempts) {
+            try Task.checkCancellation()
             do {
                 return try await operation()
             } catch {
                 lastError = error
-                if attempt < attempts {
-                    let delay = retryPolicy.delay(forAttempt: attempt)
-                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                }
+                guard Self.isRetryable(error), attempt < attempts else { throw error }
+                let delay = retryPolicy.delay(forAttempt: attempt)
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
         }
         throw lastError ?? URLError(.unknown)
+    }
+
+    /// 错误是否值得重试。
+    private static func isRetryable(_ error: any Error) -> Bool {
+        if let failure = error as? HTTPFailure {
+            return RetryPolicy.isRetryable(statusCode: failure.status)
+        }
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .cancelled, .badURL, .unsupportedURL, .userAuthenticationRequired,
+                 .fileDoesNotExist, .noPermissionsToReadFile:
+                return false
+            default:
+                // 超时、断网、DNS 失败、连接被重置等：换个时机可能就好了。
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - ntfy 主题目录
@@ -304,7 +331,7 @@ struct FeedClients: Sendable {
         path: String,
         serviceID: String,
         since: Date,
-        limit: Int = 50
+        limit: Int = FeedClients.feedPageSize
     ) async throws -> [NotificationItem] {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
@@ -325,7 +352,9 @@ struct FeedClients: Sendable {
 
         let payload = try await withRetry { try await data(url) }
         let page = try FeedParser.decode(payload)
-        return FeedParser.items(from: page, serviceID: serviceID, baseURL: base)
+        // 缺少 createdAt 的条目用请求起点兜底，而不是"现在"：
+        // 否则一条无时间事件就会把游标推到当前时间，后面的历史全被跳过。
+        return FeedParser.items(from: page, serviceID: serviceID, baseURL: base, now: since)
     }
 
     // MARK: - 推送中继
@@ -334,12 +363,14 @@ struct FeedClients: Sendable {
         relay: URL,
         secret: String,
         serviceID: String,
-        since: Date
+        since: Date,
+        limit: Int = FeedClients.relayPageSize
     ) async throws -> [NotificationItem] {
         var components = URLComponents(url: relay.appendingPathComponent("v1/events"), resolvingAgainstBaseURL: false)
         components?.queryItems = [
             URLQueryItem(name: "service", value: serviceID),
-            URLQueryItem(name: "since", value: FlexibleDate.iso8601.string(from: since))
+            URLQueryItem(name: "since", value: FlexibleDate.iso8601.string(from: since)),
+            URLQueryItem(name: "limit", value: String(limit))
         ]
         guard let url = components?.url else { throw URLError(.badURL) }
 
@@ -347,7 +378,7 @@ struct FeedClients: Sendable {
 
         let payload = try await withRetry { try await data(url, headers: authHeaders) }
         let page = try FeedParser.decode(payload)
-        return FeedParser.items(from: page, serviceID: serviceID, baseURL: nil)
+        return FeedParser.items(from: page, serviceID: serviceID, baseURL: nil, now: since)
     }
 
     /// 注册 APNs 设备令牌。

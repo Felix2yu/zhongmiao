@@ -28,6 +28,10 @@ public struct Show: Codable, Identifiable, Hashable, Sendable {
     public var endsAt: Date?
     /// 点击通知或灵动岛要打开的页面。
     public var url: URL?
+    /// 封面缩略图的地址。本地通知用它做附件；取不到时通知照常发送，只是没有图。
+    ///
+    /// 可选字段保证旧缓存（`shows.json`）继续可解码——缺键即 nil。
+    public var coverURL: URL?
     public var source: Source
 
     public init(
@@ -38,6 +42,7 @@ public struct Show: Codable, Identifiable, Hashable, Sendable {
         startsAt: Date,
         endsAt: Date? = nil,
         url: URL? = nil,
+        coverURL: URL? = nil,
         source: Source
     ) {
         self.id = id
@@ -47,6 +52,7 @@ public struct Show: Codable, Identifiable, Hashable, Sendable {
         self.startsAt = startsAt
         self.endsAt = endsAt
         self.url = url
+        self.coverURL = coverURL
         self.source = source
     }
 }
@@ -164,10 +170,14 @@ public struct MujianUpcomingRecord: Decodable, Sendable {
     public var seat: String?
     public var categoryName: String?
     public var artistNames: [String]?
+    /// 封面缩略图地址：绝对 URL，或 `/uploads/...` 这类站内路径。
+    /// 新字段，旧版幕间不返回时为 nil。
+    public var coverUrl: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, name, date, duration, address, city, seat, categoryName
         case artistNames = "artist_names"
+        case coverUrl
     }
 
     /// 转成标准演出形态。
@@ -193,6 +203,14 @@ public struct MujianUpcomingRecord: Decodable, Sendable {
         // 详情页路由是 /records/{id}（见幕间 web/src/routes/records/[id]）。
         if let baseURL {
             show.url = baseURL.appending(path: "records").appending(path: id)
+        }
+        // 幕间返回的是站内路径（`/uploads/...`）或 S3 绝对地址；后者原样使用。
+        if let raw = coverUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            if let absolute = URL(string: raw), absolute.scheme != nil {
+                show.coverURL = absolute
+            } else if let baseURL {
+                show.coverURL = URL(string: raw, relativeTo: baseURL)?.absoluteURL
+            }
         }
         return show
     }

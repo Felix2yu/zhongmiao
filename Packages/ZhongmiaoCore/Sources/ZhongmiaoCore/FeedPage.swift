@@ -68,7 +68,8 @@ public struct FlexibleDate: Codable, Hashable, Sendable {
 /// {
 ///   "items": [
 ///     { "id": "evt_123", "title": "构建完成", "body": "…",
-///       "createdAt": "2026-10-24T05:00:00Z", "url": "/tasks/42", "priority": "active" }
+///       "createdAt": "2026-10-24T05:00:00Z", "url": "/tasks/42",
+///       "iconUrl": "/icons/build.png", "priority": "active" }
 ///   ],
 ///   "nextCursor": "2026-10-24T05:00:00Z"
 /// }
@@ -91,6 +92,8 @@ public struct FeedEntry: Decodable, Sendable {
     public var body: String?
     public var createdAt: FlexibleDate?
     public var url: String?
+    /// 通知缩略图。可为绝对地址，也可为相对服务地址的路径。
+    public var iconUrl: String?
     public var priority: String?
 
     public init(
@@ -99,6 +102,7 @@ public struct FeedEntry: Decodable, Sendable {
         body: String? = nil,
         createdAt: Date? = nil,
         url: String? = nil,
+        iconUrl: String? = nil,
         priority: String? = nil
     ) {
         self.id = id
@@ -106,6 +110,7 @@ public struct FeedEntry: Decodable, Sendable {
         self.body = body
         self.createdAt = createdAt.map(FlexibleDate.init)
         self.url = url
+        self.iconUrl = iconUrl
         self.priority = priority
     }
 
@@ -114,12 +119,8 @@ public struct FeedEntry: Decodable, Sendable {
         guard !title.isEmpty else { return nil }
         let body = (body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let createdAt = createdAt?.date ?? fallbackDate
-        let link: URL? = {
-            guard let raw = url, !raw.isEmpty else { return nil }
-            if let absolute = URL(string: raw), absolute.scheme != nil { return absolute }
-            guard let baseURL else { return nil }
-            return URL(string: raw, relativeTo: baseURL)?.absoluteURL
-        }()
+        let link = NotificationLink.resolve(url, base: baseURL)
+        let icon = NotificationLink.resolve(iconUrl, base: baseURL)
         return NotificationItem(
             id: NotificationItem.makeID(
                 serviceID: serviceID,
@@ -133,6 +134,7 @@ public struct FeedEntry: Decodable, Sendable {
             body: body,
             createdAt: createdAt,
             url: link,
+            iconURL: icon,
             priority: FeedEntry.priority(from: priority),
             source: .feed
         )

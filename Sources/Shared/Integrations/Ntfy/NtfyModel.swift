@@ -51,6 +51,32 @@ final class NtfyModel {
         await refresh()
     }
 
+    func present(_ target: NativeTarget?) async {
+        guard let target, target.kind.hasPrefix("ntfy-") else {
+            await refreshIfNeeded()
+            return
+        }
+        let parts = target.identifier.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let rawTopic = parts.first, let topic = NtfyTopic.normalized(String(rawTopic)) else { return }
+        let messageID = parts.count > 1 ? String(parts[1]) : nil
+
+        if selectedTopic == topic,
+           messageID.map({ id in messages.contains { $0.id == id } }) ?? true {
+            expandedID = messageID
+            return
+        }
+
+        selectedTopic = topic
+        query = ""
+        searchResults = []
+        messages = []
+        if !topics.contains(topic) {
+            topics = (topics + [topic]).sorted()
+        }
+        await loadMessages()
+        expandedID = messageID
+    }
+
     func refresh() async {
         guard !isLoading else { return }
         isLoading = true
