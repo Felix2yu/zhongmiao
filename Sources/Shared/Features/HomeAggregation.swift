@@ -31,7 +31,7 @@ struct HomeSearchHit: Identifiable, Hashable {
 @MainActor
 enum HomeAggregator {
 
-    /// 今日概览。范围是逾期、今天与明天，按时间升序，最多 8 条。
+    /// 今日概览。逾期事项、今明活动与近期演出，按时间升序，最多 8 条。
     static func digest(
         center: IntegrationCenter,
         now: Date = .now,
@@ -172,7 +172,8 @@ enum HomeAggregator {
 
         if let cached = await center.cache.load(MujianSnapshot.self, serviceID: "mujian") {
             let weekLater = calendar.date(byAdding: .day, value: 7, to: today) ?? horizon
-            for show in cached.payload.upcoming where show.startsAt < weekLater {
+            let shows = ShowLibrary(items: cached.payload.upcoming).upcoming(before: weekLater, now: now)
+            for show in shows {
                 let when = show.startsAt.formatted(.dateTime.month().day().hour().minute())
                 let venue = (show.venue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 items.append(

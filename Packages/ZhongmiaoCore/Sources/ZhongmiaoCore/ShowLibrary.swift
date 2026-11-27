@@ -47,6 +47,11 @@ public struct ShowLibrary: Codable, Sendable, Equatable {
             .sorted { $0.startsAt < $1.startsAt }
     }
 
+    /// 首页摘要用的近期窗口：排除已散场场次，只保留开演早于截止时刻的演出。
+    public func upcoming(before horizon: Date, now: Date = .now) -> [Show] {
+        upcoming(now: now).filter { $0.startsAt < horizon }
+    }
+
     /// 最近一场尚未开演的演出。
     public func next(now: Date = .now) -> Show? {
         upcoming(now: now).first { $0.startsAt > now }
