@@ -99,6 +99,29 @@ struct NotificationLedgerTests {
         #expect(ledger.fetchSince(serviceID: "ntfy", now: now) == now)
     }
 
+    @Test("能区分首次同步与已有游标")
+    func detectsFirstSync() {
+        var ledger = NotificationLedger()
+        #expect(!ledger.hasCursor(for: "shenshi|feed"))
+
+        ledger.advanceCursor(serviceID: "shenshi|feed", to: Date(timeIntervalSince1970: 1_700_000_000))
+        #expect(ledger.hasCursor(for: "shenshi|feed"))
+    }
+
+    @Test("首次回填的条目已标记投递，不进入待补发队列")
+    func backfilledItemsAreNotPending() {
+        var ledger = NotificationLedger()
+        let now = Date(timeIntervalSince1970: 1_700_000_100)
+        let merged = ledger.merge([item("history1"), item("history2")], now: now)
+        for mergedItem in merged.inserted {
+            ledger.markDelivered(id: mergedItem.id, at: now)
+        }
+
+        #expect(ledger.items.count == 2)
+        #expect(ledger.pendingDelivery.isEmpty)
+        #expect(ledger.items.allSatisfy { $0.deliveredAt == now })
+    }
+
     @Test("容量超限优先淘汰已读的最旧记录")
     func trimsOldestReadFirst() {
         var ledger = NotificationLedger(capacity: 50)
@@ -116,6 +139,8 @@ struct NotificationLedgerTests {
     func readAndRemove() {
         var ledger = NotificationLedger()
         ledger.merge([item("a"), item("b", service: "ntfy")])
+        ledger.advanceCursor(serviceID: "ntfy|ntfy", to: Date(timeIntervalSince1970: 1_700_000_000))
+        ledger.setBackfilling("ntfy|ntfy", true)
         ledger.markRead(id: "a")
         #expect(ledger.unreadCount == 1)
         ledger.markAllRead()
@@ -123,21 +148,32 @@ struct NotificationLedgerTests {
 
         ledger.remove(serviceID: "ntfy")
         #expect(ledger.items.count == 1)
+        #expect(!ledger.hasCursor(for: "ntfy|ntfy"))
+        #expect(!ledger.isBackfilling("ntfy|ntfy"))
         ledger.remove()
         #expect(ledger.items.isEmpty)
         #expect(ledger.cursors.isEmpty)
     }
 
-    @Test("编码解码保持容量与游标")
+    @Test("编码解码保持容量、游标与回填标记")
     func roundTrip() throws {
         var ledger = NotificationLedger(capacity: 120)
         ledger.merge([item("a")])
         ledger.advanceCursor(serviceID: "shenshi", to: Date(timeIntervalSince1970: 1_700_000_500))
+        ledger.setBackfilling("shenshi|feed", true)
 
         let data = try JSONEncoder().encode(ledger)
         let decoded = try JSONDecoder().decode(NotificationLedger.self, from: data)
         #expect(decoded.capacity == 120)
         #expect(decoded.items.count == 1)
         #expect(decoded.cursor(for: "shenshi") == Date(timeIntervalSince1970: 1_700_000_500))
+        #expect(decoded.isBackfilling("shenshi|feed"))
+    }
+
+    @Test("旧账本缺少回填标记时按空处理")
+    func decodesLegacyWithoutBackfilling() throws {
+        let legacy = #"{"items":[],"cursors":{},"capacity":100}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(NotificationLedger.self, from: legacy)
+        #expect(decoded.backfilling.isEmpty)
     }
 }

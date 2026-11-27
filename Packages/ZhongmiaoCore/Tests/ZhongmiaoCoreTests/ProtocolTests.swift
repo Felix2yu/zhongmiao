@@ -65,12 +65,109 @@ struct NtfyTests {
         #expect(converted.id == message.notificationItem(serviceID: "ntfy")?.id)
     }
 
-    @Test("缺少 click 时回退到服务首页")
-    func fallsBackToServiceURL() throws {
+    @Test("缺少 click 时 ntfy 消息走原生主题与消息目标")
+    func fallsBackToNativeTarget() throws {
         let message = NtfyMessage(id: "m2", time: 1_700_000_000, event: "message", topic: "ops", message: "hi")
         let fallback = URL(string: "https://ntfy.example.com")!
-        let converted = try #require(message.notificationItem(serviceID: "ntfy", fallbackURL: fallback))
-        #expect(converted.url == fallback)
+        let converted = try #require(message.notificationItem(serviceID: "ntfy:ops", fallbackURL: fallback))
+        #expect(converted.url == nil)
+        #expect(converted.ntfyNativeTarget == NativeTarget(kind: "ntfy-message", identifier: "ops/m2"))
+    }
+
+    @Test("应用自己的 ntfy 通道同样定位到原生消息")
+    func appChannelUsesNativeTarget() throws {
+        let message = NtfyMessage(id: "m2b", time: 1_700_000_000, event: "message", topic: "ops", message: "hi")
+        let converted = try #require(message.notificationItem(serviceID: "shenshi"))
+        #expect(converted.url == nil)
+        #expect(converted.ntfyNativeTarget == NativeTarget(kind: "ntfy-message", identifier: "ops/m2b"))
+    }
+
+    @Test("旧账本里的首页地址不妨碍原生定位")
+    func storedFallbackStillUsesNativeTarget() {
+        let item = NotificationItem(
+            id: "ntfy:ops#old",
+            serviceID: "ntfy:ops",
+            title: "告警",
+            body: "hi",
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            url: URL(string: "https://ntfy.example.com"),
+            source: .ntfy,
+            ntfyMessageID: "old",
+            ntfyTopic: "ops"
+        )
+        #expect(item.ntfyNativeTarget == NativeTarget(kind: "ntfy-message", identifier: "ops/old"))
+    }
+
+    @Test("显式 click 保留为链接，同时仍带原生消息目标")
+    func explicitClickKeepsNativeTarget() throws {
+        let message = NtfyMessage(
+            id: "m2c",
+            time: 1_700_000_000,
+            event: "message",
+            topic: "ops",
+            message: "hi",
+            click: "https://example.com/incident/42"
+        )
+        let converted = try #require(message.notificationItem(serviceID: "ntfy:ops"))
+        #expect(converted.url?.absoluteString == "https://example.com/incident/42")
+        #expect(converted.ntfyNativeTarget == NativeTarget(kind: "ntfy-message", identifier: "ops/m2c"))
+    }
+
+    @Test("相对 click 用 base 补齐，避免点通知打不开")
+    func resolvesRelativeClick() throws {
+        let message = NtfyMessage(
+            id: "m3",
+            time: 1_700_000_000,
+            event: "message",
+            topic: "ops",
+            message: "hi",
+            click: "/tasks/42"
+        )
+        let base = URL(string: "https://ntfy.example.com")!
+        let converted = try #require(message.notificationItem(serviceID: "ntfy", fallbackURL: base))
+        #expect(converted.url?.absoluteString == "https://ntfy.example.com/tasks/42")
+
+        // 没有 base 时宁可留空，也不返回一个无法加载的相对 URL。
+        #expect(message.notificationItem(serviceID: "ntfy")?.url == nil)
+    }
+
+    @Test("图片附件成为通知缩略图")
+    func resolvesImageAttachment() throws {
+        let line = #"{"id":"m4","time":1700000000,"event":"message","topic":"ops","message":"hi","attachment":{"name":"chart.png","type":"image/png","size":1024,"url":"https://ntfy.example.com/file/abc.png"}}"#
+        let message = try #require(NtfyStreamDecoder.decode(line: line))
+        #expect(message.attachment?.name == "chart.png")
+        #expect(message.attachment?.type == "image/png")
+
+        let converted = try #require(message.notificationItem(serviceID: "ntfy:ops"))
+        #expect(converted.iconURL?.absoluteString == "https://ntfy.example.com/file/abc.png")
+    }
+
+    @Test("相对附件地址用 ntfy 地址补齐")
+    func resolvesRelativeAttachment() throws {
+        let message = NtfyMessage(
+            id: "m5",
+            time: 1_700_000_000,
+            event: "message",
+            topic: "ops",
+            message: "hi",
+            attachment: NtfyAttachment(type: "image/jpeg", url: "/file/abc.jpg")
+        )
+        let base = URL(string: "https://ntfy.example.com")!
+        let converted = try #require(message.notificationItem(serviceID: "ntfy:ops", fallbackURL: base))
+        #expect(converted.iconURL?.absoluteString == "https://ntfy.example.com/file/abc.jpg")
+    }
+
+    @Test("非图片附件不挂通知缩略图")
+    func ignoresNonImageAttachment() throws {
+        let message = NtfyMessage(
+            id: "m6",
+            time: 1_700_000_000,
+            event: "message",
+            topic: "ops",
+            message: "hi",
+            attachment: NtfyAttachment(type: "application/pdf", url: "https://ntfy.example.com/a.pdf")
+        )
+        #expect(message.notificationItem(serviceID: "ntfy:ops")?.iconURL == nil)
     }
 
     @Test("NDJSON 流式解析保留半行")
@@ -149,7 +246,7 @@ struct FeedTests {
         let json = """
         {
           "items": [
-            {"id":"e1","title":"构建完成","body":"耗时 42s","createdAt":"2026-10-24T05:00:00Z","url":"/builds/1","priority":"time-sensitive"},
+            {"id":"e1","title":"构建完成","body":"耗时 42s","createdAt":"2026-10-24T05:00:00Z","url":"/builds/1","iconUrl":"/icons/build.png","priority":"time-sensitive"},
             {"id":"e2","title":"新任务","createdAt":"2026-10-24T04:00:00.500Z","priority":"passive"}
           ],
           "nextCursor": "2026-10-24T05:00:00Z"
@@ -166,8 +263,34 @@ struct FeedTests {
         #expect(items[0].priority == .timeSensitive)
         #expect(items[1].priority == .passive)
         #expect(items[0].url?.absoluteString == "https://shenshi.example.com/builds/1")
+        #expect(items[0].iconURL?.absoluteString == "https://shenshi.example.com/icons/build.png")
         #expect(items[0].source == .feed)
         #expect(items[0].id == "shenshi#e1")
+        // 没有 iconUrl 的条目保持无缩略图。
+        #expect(items[1].iconURL == nil)
+    }
+
+    @Test("绝对 iconUrl 原样保留；没有 base 时相对图标留空")
+    func resolvesIconURL() throws {
+        let json = """
+        {"items":[
+          {"id":"a","title":"绝对","iconUrl":"https://cdn.example.com/a.png"},
+          {"id":"b","title":"相对","iconUrl":"/icons/b.png"}
+        ]}
+        """.data(using: .utf8)!
+        let page = try FeedParser.decode(json)
+
+        let withBase = FeedParser.items(
+            from: page,
+            serviceID: "shenshi",
+            baseURL: URL(string: "https://shenshi.example.com")!
+        )
+        #expect(withBase[0].iconURL?.absoluteString == "https://cdn.example.com/a.png")
+        #expect(withBase[1].iconURL?.absoluteString == "https://shenshi.example.com/icons/b.png")
+
+        let withoutBase = FeedParser.items(from: page, serviceID: "relay", baseURL: nil)
+        #expect(withoutBase[0].iconURL?.absoluteString == "https://cdn.example.com/a.png")
+        #expect(withoutBase[1].iconURL == nil)
     }
 
     @Test("标题为空的条目被丢弃")
@@ -186,6 +309,39 @@ struct FeedTests {
         #expect(FlexibleDate.parse("1700000000") == Date(timeIntervalSince1970: 1_700_000_000))
         #expect(FlexibleDate.parse("1700000000000") == Date(timeIntervalSince1970: 1_700_000_000))
         #expect(FlexibleDate.parse("昨天") == nil)
+    }
+}
+
+@Suite("通知条目编码")
+struct NotificationItemCodableTests {
+
+    @Test("缩略图地址编解码后保持不变")
+    func roundTripsIconURL() throws {
+        let original = NotificationItem(
+            id: "shenshi#e1",
+            serviceID: "shenshi",
+            title: "构建完成",
+            body: "耗时 42s",
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            iconURL: URL(string: "https://shenshi.example.com/icons/build.png")
+        )
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(NotificationItem.self, from: data)
+        #expect(decoded.iconURL == original.iconURL)
+    }
+
+    @Test("旧账本条目没有 iconURL 时按 nil 解码")
+    func decodesLegacyWithoutIconURL() throws {
+        let legacy = """
+        {
+          "id":"shenshi#old","serviceID":"shenshi","title":"旧条目","body":"正文",
+          "createdAt":1700000000,"priority":"active","source":"feed",
+          "isRead":false,"receivedAt":1700000000
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(NotificationItem.self, from: legacy)
+        #expect(decoded.iconURL == nil)
+        #expect(decoded.id == "shenshi#old")
     }
 }
 
@@ -217,5 +373,16 @@ struct RetryPolicyTests {
         #expect(policy.shouldRetry(attempt: 1))
         #expect(policy.shouldRetry(attempt: 5))
         #expect(!policy.shouldRetry(attempt: 6))
+    }
+
+    @Test("只有 429 与 5xx 值得重试")
+    func retryableStatusCodes() {
+        #expect(RetryPolicy.isRetryable(statusCode: 429))
+        #expect(RetryPolicy.isRetryable(statusCode: 500))
+        #expect(RetryPolicy.isRetryable(statusCode: 503))
+        #expect(!RetryPolicy.isRetryable(statusCode: 400))
+        #expect(!RetryPolicy.isRetryable(statusCode: 401))
+        #expect(!RetryPolicy.isRetryable(statusCode: 403))
+        #expect(!RetryPolicy.isRetryable(statusCode: 404))
     }
 }

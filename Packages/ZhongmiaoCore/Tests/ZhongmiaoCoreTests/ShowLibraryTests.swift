@@ -14,6 +14,7 @@ struct ShowLibraryTests {
         startsIn: TimeInterval,
         duration: TimeInterval? = 180 * 60,
         seat: String? = nil,
+        coverURL: URL? = nil,
         source: Show.Source = .mujian
     ) -> Show {
         Show(
@@ -23,6 +24,7 @@ struct ShowLibraryTests {
             seat: seat,
             startsAt: now.addingTimeInterval(startsIn),
             endsAt: duration.map { now.addingTimeInterval(startsIn + $0) },
+            coverURL: coverURL,
             source: source
         )
     }
@@ -69,8 +71,15 @@ struct ShowLibraryTests {
 
     @Test("合并时以幕间 API 为准，但不会用 nil 覆盖对方已有的字段")
     func mergePrefersAPIData() {
+        let cover = URL(string: "https://mujian.example.com/uploads/covers/rec-1.webp")
         let fromCalendar = make(id: "rec-1@mujian", startsIn: 3600, source: .calendar)
-        let fromAPI = make(id: "rec-1", startsIn: 3600, seat: "3排12座", source: .mujian)
+        let fromAPI = make(
+            id: "rec-1",
+            startsIn: 3600,
+            seat: "3排12座",
+            coverURL: cover,
+            source: .mujian
+        )
 
         var library = ShowLibrary(items: [fromCalendar])
         library.merge([fromAPI])
@@ -79,6 +88,7 @@ struct ShowLibraryTests {
         #expect(merged.source == .mujian)
         #expect(merged.seat == "3排12座")
         #expect(merged.venue == "上海大剧院")
+        #expect(merged.coverURL == cover)
     }
 
     @Test("合并后按开演时间升序")

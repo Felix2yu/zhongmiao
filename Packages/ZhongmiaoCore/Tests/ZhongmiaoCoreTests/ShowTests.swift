@@ -158,3 +158,44 @@ func decodesSnakeCaseArtists() throws {
     let response = try JSONDecoder().decode(MujianUpcomingResponse.self, from: json)
     #expect(response.items[0].artistNames == ["甲", "乙"])
 }
+
+@Test("coverUrl 按幕间地址解析成绝对 URL")
+func resolvesCoverURL() throws {
+    let json = Data(
+        #"{"items":[{"id":"f1","name":"牡丹亭","date":1800000000,"coverUrl":"/uploads/covers/poster.webp"}]}"#
+            .utf8
+    )
+    let response = try JSONDecoder().decode(MujianUpcomingResponse.self, from: json)
+    let base = URL(string: "https://mujian.example.com")!
+    let show = try #require(response.items[0].makeShow(baseURL: base))
+    #expect(show.coverURL?.absoluteString == "https://mujian.example.com/uploads/covers/poster.webp")
+
+    // 没有 baseURL 时保留不了相对地址，宁可为空。
+    #expect(response.items[0].makeShow()?.coverURL == nil)
+}
+
+@Test("S3 的绝对封面地址原样保留")
+func keepsAbsoluteCoverURL() throws {
+    let json = Data(
+        #"{"items":[{"id":"f2","name":"牡丹亭","date":1800000000,"coverUrl":"https://cdn.example.com/poster.jpg"}]}"#
+            .utf8
+    )
+    let response = try JSONDecoder().decode(MujianUpcomingResponse.self, from: json)
+    let show = try #require(response.items[0].makeShow(baseURL: URL(string: "https://mujian.example.com")!))
+    #expect(show.coverURL?.absoluteString == "https://cdn.example.com/poster.jpg")
+}
+
+@Test("旧版幕间不返回 coverUrl 时封面为空")
+func missingCoverURLIsNil() throws {
+    let json = Data(#"{"items":[{"id":"f3","name":"牡丹亭","date":1800000000}]}"#.utf8)
+    let response = try JSONDecoder().decode(MujianUpcomingResponse.self, from: json)
+    #expect(try #require(response.items[0].makeShow()).coverURL == nil)
+}
+
+@Test("旧缓存缺 coverURL 也能解码，不会清空提醒")
+func decodesLegacyShowCache() throws {
+    let json = Data(#"{"id":"legacy","name":"旧场次","startsAt":0,"source":"mujian"}"#.utf8)
+    let show = try JSONDecoder().decode(Show.self, from: json)
+    #expect(show.id == "legacy")
+    #expect(show.coverURL == nil)
+}
