@@ -1,0 +1,105 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: 核心包测试
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Use the newest installed Xcode
+        run: |
+          xcode=$(find /Applications -maxdepth 1 -name 'Xcode*.app' -print | sort -V | tail -1)
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          xcodebuild -version
+          swift --version
+
+      - name: Cache SwiftPM dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            Packages/ZhongmiaoCore/.build/checkouts
+            Packages/ZhongmiaoCore/.build/repositories
+            Packages/ZhongmiaoCore/.build/artifacts
+            ~/.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('Packages/ZhongmiaoCore/Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-
+
+      - name: Core tests
+        run: swift test --package-path Packages/ZhongmiaoCore
+
+  build:
+    name: iOS 与 macOS 构建打包
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Use the newest installed Xcode
+        run: |
+          xcode=$(find /Applications -maxdepth 1 -name 'Xcode*.app' -print | sort -V | tail -1)
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      # .xcodeproj 是生成物、不入库；CI 只验证能编译，签名交给本地/发布流程。
+      - name: Build iOS (simulator)
+        run: |
+          xcodebuild \
+            -project Zhongmiao.xcodeproj \
+            -scheme Zhongmiao \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath .build/derived \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Build macOS
+        run: |
+          xcodebuild \
+            -project Zhongmiao.xcodeproj \
+            -scheme ZhongmiaoMac \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath .build/derived \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package app bundles
+        run: |
+          IOS_APP=".build/derived/Build/Products/Debug-iphonesimulator/Zhongmiao.app"
+          MAC_APP=".build/derived/Build/Products/Debug/Zhongmiao.app"
+          test -d "$IOS_APP" || { echo "找不到 iOS 模拟器产物" >&2; exit 1; }
+          test -d "$MAC_APP" || { echo "找不到 macOS 产物" >&2; exit 1; }
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$IOS_APP" ".build/derived/Zhongmiao-ios-simulator-${GITHUB_SHA::7}.zip"
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$MAC_APP" ".build/derived/Zhongmiao-macos-${GITHUB_SHA::7}.zip"
+
+      - name: Upload apps
+        uses: actions/upload-artifact@v7
+        with:
+          name: zhongmiao-apps-${{ github.sha }}
+          path: .build/derived/*.zip
+          if-no-files-found: error
+          retention-days: 14
