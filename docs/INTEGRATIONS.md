@@ -214,7 +214,7 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 | :-- | :-- |
 | 牵丝 | 纪念日按服务端 `remindDays` 逐档排（7/3/1/0）；约会按提前天数；自定义提醒按 `dueAt` 的钟点 |
 | 青野集 | 按到期日汇总成每日一条养护摘要（最多列 3 项 + 总数），过期任务归到今天 |
-| 吾身 | 当天没有日记时 21:00 提醒一次 |
+| 吾身 | 本地补充：当天没有日记且时刻未到时提醒一次；系统通道：每日固定时刻重复，文案可自定义 |
 | 慎始 | 取 `/api/reminders/due` 的 `fireAt`，无时刻的用全局时刻 |
 | 月汐 | 下次周期倒计时，文案脱敏（只写「有新的周期提醒」） |
 | 幕间 | 沿用现有 `ShowScheduler`，不重复排 |
@@ -226,13 +226,18 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 （`docs/推送方案.md` 的 APNs 中继在此账号条件下不可实施，已冻结）。
 
 - **开关**：每个应用一个 `systemRemindersEnabled`，默认**关闭**——写进用户日历是有
-  侵入性的操作，必须显式开启。开启后与本地通知共用同一份 `PlannedReminder` 计划。
+  侵入性的操作，必须显式开启。多数应用与本地通知共用同一份 `PlannedReminder` 计划；
+  吾身使用独立的每日计划，本地通知只作为“今天未写”的可选补充。吾身的系统提醒与本地补充互斥，避免同一时刻重复提醒。
 - **通道选择**：生日/纪念日这类年度项写**日历**（`EKEvent` + 每年 recurrence，
   保留提醒时刻，不转成全天）；其余有明确时刻的写**提醒事项**（`EKReminder` + 到期时间）。
   农历日期无法用 EventKit 的年度规则表达，仍写提醒事项并按次更新。见 `SystemAnchor.channel`。
+- **每日重复**：吾身的系统计划带 `repeatsDaily`，使用稳定键 `daily` 写入一条
+  `EKReminder`，由系统按 `.daily` recurrence 自行推进；`fireDate` 只表示下一次未来触发。
+  它无法在 App 不运行时检查当天是否已写日记，因此与本地条件提醒是两种语义。
 - **幂等**：`EKEvent` 没有可自由写入的业务字段，所以把 `zm-anchor:<identifier>`
   作为一行写进备注，同步时按它匹配更新；标识来自 `PlannedReminder` 的 id
   （`integration.<service>.<kind>.<key>.<date>`），各应用 Planner 不需要改。
+  系统写入按服务串行并合并连续变更；提醒事项若已存在同标识重复项，会保留一条并自动清理其余项。
 - **安全红线**：只在众妙自建的「众妙」日历/提醒列表里操作；建不出来就**整体跳过**，
   绝不退到用户默认日历里写入；也只删除带锚点标记、且本轮计划里已不存在的条目。
 - **预算**：每应用 60 条、合计 200 条（`SystemAnchorBudget`），防止刷爆用户日历。
@@ -366,7 +371,7 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 ### 自动化
 
 ```bash
-cd Packages/ZhongmiaoCore && swift test          # 141 个用例，含接入注册表/路由/信封/提醒/时间解析/草稿
+cd Packages/ZhongmiaoCore && swift test          # 204 个用例，含接入注册表/路由/信封/提醒/时间解析/草稿
 cd ../.. && xcodegen generate
 xcodebuild -project Zhongmiao.xcodeproj -scheme Zhongmiao -sdk iphonesimulator \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

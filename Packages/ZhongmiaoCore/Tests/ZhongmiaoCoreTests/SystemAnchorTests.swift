@@ -125,6 +125,30 @@ struct SystemAnchorTests {
         #expect(lunarAnchor?.channel == .reminder)
     }
 
+    @Test("每日重复从本地提醒转换后仍走提醒事项通道")
+    func dailyInference() {
+        let id = IntegrationReminderID.make(
+            serviceID: "diarum",
+            kind: "write",
+            key: "daily",
+            date: now
+        )
+        let reminder = PlannedReminder(
+            id: id,
+            serviceID: "diarum",
+            title: "写日记了吗？",
+            body: "记下今天。",
+            fireDate: now,
+            repeatsDaily: true,
+            userInfo: ["kind": "write", "repeatsDaily": "1"]
+        )
+        let converted = SystemAnchor(reminder: reminder)
+        #expect(converted?.repeatsDaily == true)
+        #expect(converted?.repeatsYearly == false)
+        #expect(converted?.channel == .reminder)
+        #expect(converted?.identifier == "zm.diarum.write.daily")
+    }
+
     @Test("不是约定格式的 id 转不成锚点")
     func rejectsForeignID() {
         let reminder = PlannedReminder(

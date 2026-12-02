@@ -571,9 +571,21 @@ struct DiarumScreen: View {
         let plans = DiarumReminderPlanner.plan(
             hasEntryToday: hasEntry,
             hour: preference.reminderHour,
-            minute: preference.reminderMinute
+            minute: preference.reminderMinute,
+            title: preference.reminderTitle,
+            body: preference.reminderBody
         )
-        await store.center.syncReminders(serviceID: "diarum", plans: plans)
+        let systemPlans = DiarumReminderPlanner.daily(
+            hour: preference.reminderHour,
+            minute: preference.reminderMinute,
+            title: preference.reminderTitle,
+            body: preference.reminderBody
+        )
+        await store.center.syncReminders(
+            serviceID: "diarum",
+            plans: plans,
+            systemPlans: systemPlans
+        )
     }
 
     /// 目标里的日期串（yyyy-MM-dd）转成当天零点。

@@ -27,11 +27,13 @@ struct NtfyClient: Sendable {
     }
 
     func messages(topic: String) async throws -> [NtfyMessage] {
+        // 部分 ntfy 服务端不接受 7d 这类相对时间，统一用通知轮询同款的 Unix 时间戳。
+        let since = NtfyStreamDecoder.sinceParameter(Date().addingTimeInterval(-7 * 24 * 60 * 60))
         let data = try await http.data(
             "/\(topic)/json",
             query: [
                 URLQueryItem(name: "poll", value: "1"),
-                URLQueryItem(name: "since", value: "7d")
+                URLQueryItem(name: "since", value: since)
             ]
         )
         guard var buffer = String(data: data, encoding: .utf8) else { return [] }

@@ -42,7 +42,7 @@ open Zhongmiao.xcodeproj
 命令行验证：
 
 ```bash
-# 1) 核心逻辑单测（198 个用例，不需要模拟器）
+# 1) 核心逻辑单测（204 个用例，不需要模拟器）
 cd Packages/ZhongmiaoCore && swift test
 
 # 2) 双端编译
@@ -89,7 +89,7 @@ project.yml                      XcodeGen 工程定义（iOS + macOS 双 target 
 Packages/ZhongmiaoCore/          纯 Foundation 核心包：注册表、账本、去重、协议解析、退避、接入纯逻辑
   Sources/ZhongmiaoCore/
     Integration/                 接入矩阵、分流规则、信封、提醒预算、时间解析、记账草稿
-  Tests/ZhongmiaoCoreTests/      141 个用例
+  Tests/ZhongmiaoCoreTests/      204 个用例
 deploy/
   catalog.json                   注册表导出（由 zm-catalog 生成）
   nginx/gen_nginx.py             从注册表生成 Nginx 反代配置

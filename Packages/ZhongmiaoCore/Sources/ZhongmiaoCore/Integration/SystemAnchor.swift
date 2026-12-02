@@ -22,6 +22,8 @@ public struct SystemAnchor: Hashable, Sendable {
     public var isAllDay: Bool
     /// 每年重复：生日、纪念日这类一次写入终身有效的项。
     public var repeatsYearly: Bool
+    /// 每日重复：日记这类每天固定时刻提醒，写入后由系统自行推进。
+    public var repeatsDaily: Bool
     /// 回跳用的深链（`zhongmiao://`）。日历事件写进 `url`，提醒事项只能进备注。
     public var url: URL?
 
@@ -34,6 +36,7 @@ public struct SystemAnchor: Hashable, Sendable {
         fireDate: Date,
         isAllDay: Bool = false,
         repeatsYearly: Bool = false,
+        repeatsDaily: Bool = false,
         url: URL? = nil
     ) {
         self.serviceID = serviceID
@@ -44,6 +47,7 @@ public struct SystemAnchor: Hashable, Sendable {
         self.fireDate = fireDate
         self.isAllDay = isAllDay
         self.repeatsYearly = repeatsYearly
+        self.repeatsDaily = repeatsDaily
         self.url = url
     }
 
@@ -108,6 +112,7 @@ extension SystemAnchor {
         let yearlyByKind = kind == "anniversary" || kind == "birthday"
         let yearlyFlag = reminder.userInfo["repeatsYearly"].map { $0 == "1" } ?? yearlyByKind
         self.repeatsYearly = repeatsYearly || yearlyFlag
+        self.repeatsDaily = reminder.repeatsDaily
         self.url = reminder.target.flatMap { DeepLink.url(serviceID: serviceID, target: $0) }
     }
 }

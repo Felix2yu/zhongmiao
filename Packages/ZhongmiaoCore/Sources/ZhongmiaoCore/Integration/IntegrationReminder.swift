@@ -8,6 +8,8 @@ public struct PlannedReminder: Identifiable, Hashable, Sendable {
     public var title: String
     public var body: String
     public var fireDate: Date
+    /// 每日重复：本地通知与系统提醒事项都按这个标记选择重复触发器。
+    public var repeatsDaily: Bool
     public var userInfo: [String: String]
     /// 点通知时直接打开原生页里的这一条。
     public var target: NativeTarget?
@@ -18,6 +20,7 @@ public struct PlannedReminder: Identifiable, Hashable, Sendable {
         title: String,
         body: String,
         fireDate: Date,
+        repeatsDaily: Bool = false,
         userInfo: [String: String] = [:],
         target: NativeTarget? = nil
     ) {
@@ -26,6 +29,7 @@ public struct PlannedReminder: Identifiable, Hashable, Sendable {
         self.title = title
         self.body = body
         self.fireDate = fireDate
+        self.repeatsDaily = repeatsDaily
         self.target = target
         var info = userInfo
         // 目标直接写进 userInfo，调度器不用各自记得塞键。

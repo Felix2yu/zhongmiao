@@ -353,6 +353,25 @@ struct ServiceConfigView: View {
                         .accessibilityLabel("提醒时刻")
                 }
 
+                if service.id == "diarum" {
+                    MacSettingsDivider()
+
+                    MacSettingsRow(title: "提醒标题", fillsWidth: true) {
+                        TextField("留空用默认", text: preferenceBinding(\.reminderTitle))
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("提醒标题")
+                    }
+
+                    MacSettingsDivider()
+
+                    MacSettingsRow(title: "提醒内容", fillsWidth: true) {
+                        TextField("留空用默认", text: preferenceBinding(\.reminderBody), axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                            .lineLimit(2...4)
+                            .accessibilityLabel("提醒内容")
+                    }
+                }
+
                 if service.id == "qiansi" {
                     MacSettingsDivider()
 
@@ -481,7 +500,10 @@ struct ServiceConfigView: View {
     }
 
     private var reminderFooterText: String {
-        "关闭提醒会立即取消已排程的条目；开启或修改时刻后，会立即按已缓存的数据重排，尚未缓存过的应用需先打开一次。"
+        if service.id == "diarum" {
+            return "提醒在当天尚未写日记且提醒时刻尚未过时排一次；写好日记后会取消当天剩余提醒。标题与内容留空时使用默认文案。"
+        }
+        return "关闭提醒会立即取消已排程的条目；开启或修改时刻后，会立即按已缓存的数据重排，尚未缓存过的应用需先打开一次。"
     }
 
     private var maintenanceFooterText: String {
@@ -709,19 +731,35 @@ struct ServiceConfigView: View {
 
     private var reminderSection: some View {
         Section {
-            Toggle("启用本地提醒", isOn: preferenceBinding(\.remindersEnabled))
+            if service.id == "diarum" {
+                #if os(iOS)
+                Toggle("每日系统提醒", isOn: systemRemindersBinding)
+                    .accessibilityHint("在系统提醒事项里创建每日重复条目，关闭后自动清理")
+                #endif
+                Toggle("今天未写时补充提醒", isOn: localRemindersBinding)
+            } else {
+                Toggle("启用本地提醒", isOn: localRemindersBinding)
 
-            #if os(iOS)
-            Toggle("同时写入系统日历与提醒事项", isOn: systemRemindersBinding)
-                .accessibilityHint("会在系统日历与提醒事项里创建名为众妙的条目，关闭后自动清理")
-            #endif
+                #if os(iOS)
+                Toggle("同时写入系统日历与提醒事项", isOn: systemRemindersBinding)
+                    .accessibilityHint("会在系统日历与提醒事项里创建名为众妙的条目，关闭后自动清理")
+                #endif
+            }
 
-            if integrationPreference.remindersEnabled {
+            if integrationPreference.remindersEnabled || integrationPreference.systemRemindersEnabled {
                 DatePicker(
                     "提醒时刻",
                     selection: reminderTimeBinding,
                     displayedComponents: .hourAndMinute
                 )
+
+                if service.id == "diarum" {
+                    TextField("提醒标题（留空用默认）", text: preferenceBinding(\.reminderTitle))
+                        .zmPlainTextInput()
+                    TextField("提醒内容（留空用默认）", text: preferenceBinding(\.reminderBody), axis: .vertical)
+                        .zmPlainTextInput()
+                        .lineLimit(2...4)
+                }
 
                 if service.id == "qiansi" {
                     Stepper(value: preferenceBinding(\.eventLeadDays), in: 0...7) {
@@ -729,7 +767,19 @@ struct ServiceConfigView: View {
                     }
                 }
 
-                LabeledContent("已排程", value: "\(model.integrations.reminderCounts[service.id] ?? 0) 条")
+                if integrationPreference.remindersEnabled {
+                    LabeledContent("已排程", value: "\(model.integrations.reminderCounts[service.id] ?? 0) 条")
+
+                    if model.authorization == .denied {
+                        warningText("系统通知权限已关闭，补充提醒不会送达。请到系统设置里为众妙开启通知。")
+                    } else if model.authorization == .notDetermined {
+                        Button {
+                            Task { await model.requestNotificationPermission() }
+                        } label: {
+                            Label("开启通知权限", systemImage: "bell.badge")
+                        }
+                    }
+                }
 
                 #if os(iOS)
                 if integrationPreference.systemRemindersEnabled {
@@ -742,22 +792,23 @@ struct ServiceConfigView: View {
                     }
                 }
                 #endif
-
-                if model.authorization == .denied {
-                    warningText("系统通知权限已关闭，提醒不会送达。请到系统设置里为众妙开启通知。")
-                } else if model.authorization == .notDetermined {
-                    Button {
-                        Task { await model.requestNotificationPermission() }
-                    } label: {
-                        Label("开启通知权限", systemImage: "bell.badge")
-                    }
-                }
             }
         } header: {
             Text("提醒")
         } footer: {
-            Text("关闭提醒会立即取消已排程的条目；开启或修改时刻后，会立即按已缓存的数据重排，尚未缓存过的应用需先打开一次。\(systemReminderFooter)")
+            Text(reminderSectionFooter)
         }
+    }
+
+    private var reminderSectionFooter: String {
+        if service.id == "diarum" {
+            #if os(iOS)
+            return "每日系统提醒写入系统「提醒事项」，由系统每天到点触发，App 不运行也有效；它无法判断今天是否已写日记。两者互斥，不会在同一时刻重复提醒。"
+            #else
+            return "提醒在当天尚未写日记且提醒时刻尚未过时排一次；写好日记后会取消当天剩余提醒。"
+            #endif
+        }
+        return "关闭提醒会立即取消已排程的条目；开启或修改时刻后，会立即按已缓存的数据重排，尚未缓存过的应用需先打开一次。\(systemReminderFooter)"
     }
 
     /// 橙色小字在浅色背景下对比度不足；用图标承担颜色，正文保持主文字色。
@@ -947,11 +998,28 @@ struct ServiceConfigView: View {
             set: { newValue in
                 model.integrations.updatePreference(service.id) {
                     $0.systemRemindersEnabled = newValue
+                    if service.id == "diarum", newValue {
+                        $0.remindersEnabled = false
+                    }
                 }
             }
         )
     }
     #endif
+
+    private var localRemindersBinding: Binding<Bool> {
+        Binding(
+            get: { integrationPreference.remindersEnabled },
+            set: { newValue in
+                model.integrations.updatePreference(service.id) {
+                    $0.remindersEnabled = newValue
+                    if service.id == "diarum", newValue {
+                        $0.systemRemindersEnabled = false
+                    }
+                }
+            }
+        )
+    }
 
     private var reminderTimeBinding: Binding<Date> {
         Binding(

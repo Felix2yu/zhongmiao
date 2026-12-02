@@ -52,8 +52,9 @@ final class IntegrationReminderScheduler: @unchecked Sendable {
             center.removePendingNotificationRequests(withIdentifiers: Array(stale))
         }
 
-        for reminder in budgeted where !existing.contains(reminder.id) {
+        for reminder in budgeted {
             do {
+                // 同一 identifier 再 add 会替换已有请求，因此改时刻/文案也能立即生效。
                 try await center.add(request(for: reminder))
             } catch {
                 // 单条失败不影响其余提醒。
@@ -103,10 +104,13 @@ final class IntegrationReminderScheduler: @unchecked Sendable {
         content.userInfo = info
 
         let components = Calendar.current.dateComponents(
-            [.year, .month, .day, .hour, .minute],
+            reminder.repeatsDaily ? [.hour, .minute] : [.year, .month, .day, .hour, .minute],
             from: reminder.fireDate
         )
-        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+        let trigger = UNCalendarNotificationTrigger(
+            dateMatching: components,
+            repeats: reminder.repeatsDaily
+        )
         return UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger)
     }
 

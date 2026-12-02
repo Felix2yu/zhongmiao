@@ -13,6 +13,9 @@ struct IntegrationPreference: Codable, Hashable, Sendable {
     var systemRemindersEnabled: Bool
     var reminderHour: Int
     var reminderMinute: Int
+    /// 吾身提醒文案；留空时使用 Planner 的默认文案。
+    var reminderTitle: String
+    var reminderBody: String
     /// 牵丝约会默认提前天数。
     var eventLeadDays: Int
     var lastValidatedAt: Date?
@@ -25,6 +28,8 @@ struct IntegrationPreference: Codable, Hashable, Sendable {
         systemRemindersEnabled: Bool = false,
         reminderHour: Int = 9,
         reminderMinute: Int = 0,
+        reminderTitle: String = "",
+        reminderBody: String = "",
         eventLeadDays: Int = 1,
         lastValidatedAt: Date? = nil,
         credentialExpiresAt: Date? = nil,
@@ -35,6 +40,8 @@ struct IntegrationPreference: Codable, Hashable, Sendable {
         self.systemRemindersEnabled = systemRemindersEnabled
         self.reminderHour = reminderHour
         self.reminderMinute = reminderMinute
+        self.reminderTitle = reminderTitle
+        self.reminderBody = reminderBody
         self.eventLeadDays = eventLeadDays
         self.lastValidatedAt = lastValidatedAt
         self.credentialExpiresAt = credentialExpiresAt
@@ -42,7 +49,8 @@ struct IntegrationPreference: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case preferWeb, remindersEnabled, systemRemindersEnabled, reminderHour, reminderMinute, eventLeadDays
+        case preferWeb, remindersEnabled, systemRemindersEnabled, reminderHour, reminderMinute
+        case reminderTitle, reminderBody, eventLeadDays
         case lastValidatedAt, credentialExpiresAt, lastAuthFailure
     }
 
@@ -53,6 +61,8 @@ struct IntegrationPreference: Codable, Hashable, Sendable {
         systemRemindersEnabled = try container.decodeIfPresent(Bool.self, forKey: .systemRemindersEnabled) ?? false
         reminderHour = try container.decodeIfPresent(Int.self, forKey: .reminderHour) ?? 9
         reminderMinute = try container.decodeIfPresent(Int.self, forKey: .reminderMinute) ?? 0
+        reminderTitle = try container.decodeIfPresent(String.self, forKey: .reminderTitle) ?? ""
+        reminderBody = try container.decodeIfPresent(String.self, forKey: .reminderBody) ?? ""
         eventLeadDays = try container.decodeIfPresent(Int.self, forKey: .eventLeadDays) ?? 1
         lastValidatedAt = try container.decodeIfPresent(Date.self, forKey: .lastValidatedAt)
         credentialExpiresAt = try container.decodeIfPresent(Date.self, forKey: .credentialExpiresAt)

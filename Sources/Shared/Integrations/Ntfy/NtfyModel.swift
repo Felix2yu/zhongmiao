@@ -145,7 +145,14 @@ final class NtfyModel {
     }
 
     var visibleMessages: [NtfyMessage] {
-        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? messages : searchResults
+        let source = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? messages : searchResults
+        return source.enumerated().sorted { lhs, rhs in
+            let lhsTime = lhs.element.time ?? Int.min
+            let rhsTime = rhs.element.time ?? Int.min
+            if lhsTime != rhsTime { return lhsTime > rhsTime }
+            return lhs.offset > rhs.offset
+        }
+        .map(\.element)
     }
 
     func markAllRead() async {

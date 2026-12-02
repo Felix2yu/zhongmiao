@@ -70,6 +70,19 @@ final class IntegrationCenter {
     private let scheduler = IntegrationReminderScheduler()
     /// 由 AppModel 注册：用持久化快照重建某服务的提醒计划，不依赖页面是否打开。
     private var reminderRebuilders: [String: @MainActor () async -> Void] = [:]
+    private var reminderRebuildTasks: [String: Task<Void, Never>] = [:]
+    private var pendingReminderRebuilds: Set<String> = []
+    private var systemReminderQueues: [String: SystemReminderQueue] = [:]
+
+    private struct SystemReminderQueue {
+        var isRunning = false
+        var pending: SystemReminderMutation?
+    }
+
+    private enum SystemReminderMutation {
+        case sync([SystemAnchor])
+        case clear
+    }
 
     init(secrets: SecretStore = SecretStore()) {
         self.secrets = secrets
@@ -147,10 +160,12 @@ final class IntegrationCenter {
             previous.remindersEnabled != updated.remindersEnabled ||
             previous.reminderHour != updated.reminderHour ||
             previous.reminderMinute != updated.reminderMinute ||
+            previous.reminderTitle != updated.reminderTitle ||
+            previous.reminderBody != updated.reminderBody ||
             previous.eventLeadDays != updated.eventLeadDays ||
             previous.systemRemindersEnabled != updated.systemRemindersEnabled
         if reminderConfigurationChanged, updated.remindersEnabled || updated.systemRemindersEnabled {
-            Task { await rebuildReminders(serviceID: serviceID) }
+            scheduleReminderRebuild(serviceID: serviceID)
         }
         reminderRevision += 1
     }
@@ -161,8 +176,23 @@ final class IntegrationCenter {
     }
 
     func rebuildReminders(serviceID: String) async {
-        guard let action = reminderRebuilders[serviceID] else { return }
-        await action()
+        scheduleReminderRebuild(serviceID: serviceID)
+        await reminderRebuildTasks[serviceID]?.value
+    }
+
+    private func scheduleReminderRebuild(serviceID: String) {
+        pendingReminderRebuilds.insert(serviceID)
+        guard reminderRebuildTasks[serviceID] == nil else { return }
+
+        let task = Task { [weak self] in
+            guard let self else { return }
+            while self.pendingReminderRebuilds.contains(serviceID) {
+                self.pendingReminderRebuilds.remove(serviceID)
+                await self.reminderRebuilders[serviceID]?()
+            }
+            self.reminderRebuildTasks.removeValue(forKey: serviceID)
+        }
+        reminderRebuildTasks[serviceID] = task
     }
 
     /// 一次成功的业务请求本身就是凭据可用的证据；用于可选令牌应用
@@ -395,7 +425,11 @@ final class IntegrationCenter {
         scheduler.registerCategory()
     }
 
-    func syncReminders(serviceID: String, plans: [PlannedReminder]) async {
+    func syncReminders(
+        serviceID: String,
+        plans: [PlannedReminder],
+        systemPlans: [PlannedReminder]? = nil
+    ) async {
         let preference = preference(for: serviceID)
         await scheduler.sync(
             serviceID: serviceID,
@@ -406,7 +440,7 @@ final class IntegrationCenter {
         reminderCounts[serviceID] = counts[serviceID] ?? 0
         await syncSystemReminders(
             serviceID: serviceID,
-            plans: plans,
+            plans: systemPlans ?? plans,
             enabled: preference.systemRemindersEnabled
         )
     }
@@ -418,22 +452,12 @@ final class IntegrationCenter {
     /// 适合生日、纪念日这类远期项。macOS 暂不写入。
     func syncSystemReminders(serviceID: String, plans: [PlannedReminder], enabled: Bool) async {
         #if os(iOS)
-        // 默认关闭时绝不碰 EventKit：连 requestFullAccess 都不调用，避免新装设备
-        // 在用户没打开开关的情况下被要日历/提醒事项权限。
-        guard enabled else { return }
         let anchors = plans.compactMap { SystemAnchor(reminder: $0) }
-        guard !anchors.isEmpty else {
-            systemReminderCounts[serviceID] = 0
-            systemReminderNotes[serviceID] = nil
-            return
-        }
         let planned = SystemAnchorBudget.apply(to: anchors)
-        let outcome = await SystemCalendarWriter.sync(
+        enqueueSystemReminderMutation(
             serviceID: serviceID,
-            anchors: planned
+            mutation: enabled ? .sync(planned) : .clear
         )
-        systemReminderCounts[serviceID] = planned.count
-        systemReminderNotes[serviceID] = outcome.message
         #endif
     }
 
@@ -443,11 +467,44 @@ final class IntegrationCenter {
     /// 这样默认关闭的用户永远不会看到授权弹窗。macOS 不写入，因此无需清理。
     func clearSystemReminders(serviceID: String) async {
         #if os(iOS)
-        let outcome = await SystemCalendarWriter.clear(serviceID: serviceID)
-        systemReminderCounts[serviceID] = 0
-        systemReminderNotes[serviceID] = (outcome.removed > 0 || outcome.failed > 0)
-            ? outcome.summary
-            : nil
+        enqueueSystemReminderMutation(serviceID: serviceID, mutation: .clear)
+        #endif
+    }
+
+    private func enqueueSystemReminderMutation(serviceID: String, mutation: SystemReminderMutation) {
+        var queue = systemReminderQueues[serviceID] ?? SystemReminderQueue()
+        queue.pending = mutation
+        systemReminderQueues[serviceID] = queue
+        guard !queue.isRunning else { return }
+
+        queue.isRunning = true
+        systemReminderQueues[serviceID] = queue
+        Task { [weak self] in
+            await self?.drainSystemReminderMutations(serviceID: serviceID)
+        }
+    }
+
+    private func drainSystemReminderMutations(serviceID: String) async {
+        #if os(iOS)
+        while var queue = systemReminderQueues[serviceID],
+              let mutation = queue.pending {
+            queue.pending = nil
+            systemReminderQueues[serviceID] = queue
+
+            let outcome: SystemCalendarWriter.Outcome
+            switch mutation {
+            case .sync(let anchors):
+                outcome = await SystemCalendarWriter.sync(serviceID: serviceID, anchors: anchors)
+                systemReminderCounts[serviceID] = anchors.count
+            case .clear:
+                outcome = await SystemCalendarWriter.clear(serviceID: serviceID)
+                systemReminderCounts[serviceID] = 0
+            }
+            systemReminderNotes[serviceID] = (outcome.removed > 0 || outcome.failed > 0 || outcome.message != nil)
+                ? outcome.summary
+                : nil
+        }
+        systemReminderQueues[serviceID]?.isRunning = false
         #endif
     }
 

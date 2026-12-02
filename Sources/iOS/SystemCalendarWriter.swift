@@ -57,9 +57,25 @@ enum SystemCalendarWriter {
         var outcome = Outcome()
         if !events.isEmpty {
             outcome.merge(await syncEvents(box: box, serviceID: serviceID, anchors: events, enabled: true))
+        } else if EKEventStore.authorizationStatus(for: .event) == .fullAccess,
+                  let calendar = box.existingEventCalendar() {
+            outcome.merge(box.applyEvents(
+                serviceID: serviceID,
+                anchors: [],
+                calendar: calendar,
+                enabled: true
+            ))
         }
         if !reminders.isEmpty {
             outcome.merge(await syncReminders(box: box, serviceID: serviceID, anchors: reminders, enabled: true))
+        } else if EKEventStore.authorizationStatus(for: .reminder) == .fullAccess,
+                  let calendar = box.existingReminderCalendar() {
+            outcome.merge(await box.applyReminders(
+                serviceID: serviceID,
+                anchors: [],
+                calendar: calendar,
+                enabled: true
+            ))
         }
         return outcome
     }
@@ -342,11 +358,16 @@ private final class EventStoreBox: @unchecked Sendable {
     ) -> SystemCalendarWriter.Outcome {
         let prefix = "zm.\(serviceID)."
         var indexed: [String: EKReminder] = [:]
+        var duplicates: [EKReminder] = []
         var mine: [EKReminder] = []
         for reminder in fetched {
             guard let identifier = SystemAnchorMarker.extract(from: reminder.notes),
                   identifier.hasPrefix(prefix) else { continue }
-            indexed[identifier] = reminder
+            if indexed[identifier] == nil {
+                indexed[identifier] = reminder
+            } else {
+                duplicates.append(reminder)
+            }
             mine.append(reminder)
         }
 
@@ -377,13 +398,28 @@ private final class EventStoreBox: @unchecked Sendable {
             )
             reminder.dueDateComponents = components
             reminder.startDateComponents = components
-            reminder.alarms = [EKAlarm(absoluteDate: anchor.fireDate)]
+            reminder.recurrenceRules = anchor.repeatsDaily
+                ? [EKRecurrenceRule(recurrenceWith: .daily, interval: 1, end: nil)]
+                : nil
+            reminder.alarms = anchor.repeatsDaily
+                ? [EKAlarm(relativeOffset: 0)]
+                : [EKAlarm(absoluteDate: anchor.fireDate)]
             do {
                 try store.save(reminder, commit: true)
                 if indexed[anchor.identifier] == nil { outcome.created += 1 } else { outcome.updated += 1 }
             } catch {
                 outcome.failed += 1
                 outcome.message = outcome.message ?? "写入提醒事项失败：\(error.localizedDescription)"
+            }
+        }
+
+        for reminder in duplicates {
+            do {
+                try store.remove(reminder, commit: true)
+                outcome.removed += 1
+            } catch {
+                outcome.failed += 1
+                outcome.message = outcome.message ?? "清理重复提醒事项失败：\(error.localizedDescription)"
             }
         }
 

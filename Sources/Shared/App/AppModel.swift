@@ -228,6 +228,32 @@ final class AppModel {
             ) ?? []
             await center.syncReminders(serviceID: "yuexi", plans: plans)
         }
+        center.registerReminderRebuilder(serviceID: "diarum") { [weak center] in
+            guard let center else { return }
+            let preference = center.preference(for: "diarum")
+            let cached = await center.cache.load(DiarumSnapshot.self, serviceID: "diarum")
+            let cachedToday = cached?.payload.today
+            let isTodayCached = cachedToday?.date == QiansiLocalDate.dayString(.now)
+            let plans = isTodayCached ? DiarumReminderPlanner.plan(
+                hasEntryToday: cachedToday?.hasContent ?? false,
+                hour: preference.reminderHour,
+                minute: preference.reminderMinute,
+                title: preference.reminderTitle,
+                body: preference.reminderBody
+            ) : []
+            let systemPlans = DiarumReminderPlanner.daily(
+                hour: preference.reminderHour,
+                minute: preference.reminderMinute,
+                title: preference.reminderTitle,
+                body: preference.reminderBody
+            )
+            await center.syncReminders(
+                serviceID: "diarum",
+                plans: plans,
+                systemPlans: systemPlans
+            )
+        }
+        Task { await center.rebuildReminders(serviceID: "diarum") }
     }
 
     /// 冷启动静默验证已配置的原生接入；未配置的应用不发起请求。

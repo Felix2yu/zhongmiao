@@ -3,6 +3,114 @@ import Testing
 
 @testable import ZhongmiaoCore
 
+@Suite("吾身日记提醒")
+struct DiarumReminderPlannerTests {
+
+    private let shanghai = TimeZone(identifier: "Asia/Shanghai")!
+
+    private func date(_ value: String) -> Date {
+        QiansiLocalDate.parse(value, timeZone: shanghai)!
+    }
+
+    @Test("当天未写且时刻未到时排一次本地补充提醒")
+    func localReminderBeforeTime() {
+        let plans = DiarumReminderPlanner.plan(
+            hasEntryToday: false,
+            hour: 21,
+            minute: 30,
+            now: date("2026-11-27T20:00:00"),
+            timeZone: shanghai
+        )
+        #expect(plans.count == 1)
+        #expect(plans[0].fireDate == date("2026-11-27T21:30:00"))
+        #expect(plans[0].title == "今天还没写日记")
+        #expect(plans[0].target == NativeTarget(kind: "diary", identifier: "2026-11-27"))
+    }
+
+    @Test("已写日记或已过时刻时不排本地补充提醒")
+    func localReminderSkipped() {
+        let written = DiarumReminderPlanner.plan(
+            hasEntryToday: true,
+            hour: 21,
+            minute: 0,
+            now: date("2026-11-27T20:00:00"),
+            timeZone: shanghai
+        )
+        let late = DiarumReminderPlanner.plan(
+            hasEntryToday: false,
+            hour: 21,
+            minute: 0,
+            now: date("2026-11-27T21:00:00"),
+            timeZone: shanghai
+        )
+        #expect(written.isEmpty)
+        #expect(late.isEmpty)
+    }
+
+    @Test("每日系统提醒在时刻前取今天，时刻后取明天")
+    func dailyNextOccurrence() {
+        let before = DiarumReminderPlanner.daily(
+            hour: 21,
+            minute: 0,
+            now: date("2026-11-27T20:00:00"),
+            timeZone: shanghai
+        )
+        let after = DiarumReminderPlanner.daily(
+            hour: 21,
+            minute: 0,
+            now: date("2026-11-27T21:00:00"),
+            timeZone: shanghai
+        )
+        #expect(before.first?.fireDate == date("2026-11-27T21:00:00"))
+        #expect(after.first?.fireDate == date("2026-11-28T21:00:00"))
+        #expect(before.first?.repeatsDaily == true)
+        #expect(after.first?.repeatsDaily == true)
+        #expect(before.first?.title == "写日记了吗？")
+    }
+
+    @Test("每日系统提醒使用稳定键并支持自定义文案")
+    func dailyCustomContentAndStableKey() {
+        let today = DiarumReminderPlanner.daily(
+            hour: 9,
+            minute: 15,
+            title: "  写点什么  ",
+            body: "  留住今天的一件小事。  ",
+            now: date("2026-11-27T08:00:00"),
+            timeZone: shanghai
+        )
+        let tomorrow = DiarumReminderPlanner.daily(
+            hour: 9,
+            minute: 15,
+            title: "写点什么",
+            body: "留住今天的一件小事。",
+            now: date("2026-11-28T08:00:00"),
+            timeZone: shanghai
+        )
+        #expect(today.first?.title == "写点什么")
+        #expect(today.first?.body == "留住今天的一件小事。")
+        #expect(today.first?.userInfo["repeatsDaily"] == "1")
+        #expect(
+            SystemAnchor(reminder: today[0])?.identifier
+                == SystemAnchor(reminder: tomorrow[0])?.identifier
+        )
+    }
+
+    @Test("自定义文案留空时回退默认值")
+    func blankContentUsesDefaults() {
+        let plans = DiarumReminderPlanner.plan(
+            hasEntryToday: false,
+            hour: 21,
+            minute: 0,
+            title: "  \n ",
+            body: "",
+            now: date("2026-11-27T20:00:00"),
+            timeZone: shanghai
+        )
+        #expect(plans.first?.title == DiarumReminderPlanner.defaultTitle)
+        #expect(plans.first?.body == DiarumReminderPlanner.defaultBody)
+    }
+}
+
 @Suite("青野养护提醒")
 struct QingyeReminderPlannerTests {
 
