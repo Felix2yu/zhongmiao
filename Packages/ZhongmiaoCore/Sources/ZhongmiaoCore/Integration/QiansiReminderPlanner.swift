@@ -77,6 +77,9 @@ public enum QiansiReminderPlanner {
         timeZone: TimeZone = .current,
         calendar: Calendar = .current
     ) -> [PlannedReminder] {
+        // 业务时刻按传入时区解释；CI/服务器可能运行在 UTC，不能依赖 Calendar.current。
+        var calendar = calendar
+        calendar.timeZone = timeZone
         var plans: [PlannedReminder] = []
 
         for anniversary in anniversaries {
