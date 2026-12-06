@@ -207,6 +207,13 @@ func missingCoverURLIsNil() throws {
     #expect(try #require(response.items[0].makeShow()).coverURL == nil)
 }
 
+@Test("实时活动过时后阶段前进一步")
+func stalePhaseAdvances() {
+    #expect(ShowPhase.scheduled.afterStale == .ongoing)
+    #expect(ShowPhase.ongoing.afterStale == .ended)
+    #expect(ShowPhase.ended.afterStale == .ended)
+}
+
 @Test("旧缓存缺 coverURL 也能解码，不会清空提醒")
 func decodesLegacyShowCache() throws {
     let json = Data(#"{"id":"legacy","name":"旧场次","startsAt":0,"source":"mujian"}"#.utf8)
