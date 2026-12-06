@@ -62,10 +62,12 @@ struct ShowActivityWidget: Widget {
                 Image(systemName: "theatermasks")
                     .foregroundStyle(.purple)
             } compactTrailing: {
-                // `style: .timer` 由系统自行刷新，不消耗 App 的任何后台时间。
-                Text(context.attributes.startsAt, style: .timer)
-                    .monospacedDigit()
-                    .foregroundStyle(.purple)
+                CompactCountdownView(
+                    attributes: context.attributes,
+                    state: context.state,
+                    isStale: context.isStale
+                )
+                .foregroundStyle(.purple)
             } minimal: {
                 Image(systemName: "theatermasks")
                     .foregroundStyle(.purple)
