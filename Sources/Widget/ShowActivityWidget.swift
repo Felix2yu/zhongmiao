@@ -22,7 +22,11 @@ struct ShowActivityWidget: Widget {
 
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ShowActivityAttributes.self) { context in
-            LockScreenShowView(attributes: context.attributes, state: context.state)
+            LockScreenShowView(
+                attributes: context.attributes,
+                state: context.state,
+                isStale: context.isStale
+            )
                 .activityBackgroundTint(Color(red: 0.16, green: 0.10, blue: 0.24))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
@@ -41,10 +45,18 @@ struct ShowActivityWidget: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    CountdownView(attributes: context.attributes, state: context.state)
+                    CountdownView(
+                        attributes: context.attributes,
+                        state: context.state,
+                        isStale: context.isStale
+                    )
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    BottomRowView(attributes: context.attributes, state: context.state)
+                    BottomRowView(
+                        attributes: context.attributes,
+                        state: context.state,
+                        isStale: context.isStale
+                    )
                 }
             } compactLeading: {
                 Image(systemName: "theatermasks")
@@ -67,6 +79,7 @@ struct ShowActivityWidget: Widget {
 private struct LockScreenShowView: View {
     let attributes: ShowActivityAttributes
     let state: ShowActivityAttributes.ContentState
+    let isStale: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -86,7 +99,7 @@ private struct LockScreenShowView: View {
                         .lineLimit(1)
                 }
 
-                CountdownView(attributes: attributes, state: state)
+                CountdownView(attributes: attributes, state: state, isStale: isStale)
                     .font(.subheadline.weight(.medium))
             }
 
@@ -110,23 +123,26 @@ private struct LockScreenShowView: View {
 private struct CountdownView: View {
     let attributes: ShowActivityAttributes
     let state: ShowActivityAttributes.ContentState
+    let isStale: Bool
+
+    private var phase: ShowPhase { isStale ? state.phase.afterStale : state.phase }
 
     var body: some View {
-        switch state.phase {
+        switch phase {
         case .scheduled:
             HStack(spacing: 4) {
                 Text("距开演")
-                Text(attributes.startsAt, style: .timer)
+                BoundedCountdown(target: attributes.startsAt)
             }
             .monospacedDigit()
             .foregroundStyle(.primary)
         case .ongoing:
             // 没有填时长的演出给不出散场倒计时，只能说「演出中」。
             Group {
-                if let endsAt = state.endsAt {
+                if let endsAt = state.endsAt, !isStale {
                     HStack(spacing: 4) {
                         Text("距散场")
-                        Text(endsAt, style: .timer)
+                        BoundedCountdown(target: endsAt)
                     }
                     .monospacedDigit()
                 } else {
@@ -141,10 +157,51 @@ private struct CountdownView: View {
     }
 }
 
+/// 紧凑态右侧：与展开态同一套阶段判断，避免开演后还在正计时。
+private struct CompactCountdownView: View {
+    let attributes: ShowActivityAttributes
+    let state: ShowActivityAttributes.ContentState
+    let isStale: Bool
+
+    private var phase: ShowPhase { isStale ? state.phase.afterStale : state.phase }
+
+    var body: some View {
+        switch phase {
+        case .scheduled:
+            BoundedCountdown(target: attributes.startsAt)
+                .monospacedDigit()
+        case .ongoing:
+            Text("演出中")
+                .font(.caption2.weight(.semibold))
+        case .ended:
+            Text("已结束")
+                .font(.caption2.weight(.semibold))
+        }
+    }
+}
+
+/// 有界倒计时：到达目标时间就停在 0，不会越过目标变成正计时。
+///
+/// Live Activity 不能在 App 不运行时自行更新状态，所以倒计时必须由系统驱动，
+/// 而且范围要封口。8 小时与灵动岛的最大提前量一致。
+private struct BoundedCountdown: View {
+    let target: Date
+
+    var body: some View {
+        Text(
+            timerInterval: target.addingTimeInterval(-ShowReminder.islandMaxLead)...target,
+            countsDown: true
+        )
+    }
+}
+
 /// 展开态底栏：座位与开演时刻，都是开岛时就定死的静态信息。
 private struct BottomRowView: View {
     let attributes: ShowActivityAttributes
     let state: ShowActivityAttributes.ContentState
+    let isStale: Bool
+
+    private var phase: ShowPhase { isStale ? state.phase.afterStale : state.phase }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -153,7 +210,7 @@ private struct BottomRowView: View {
                 Label(seat, systemImage: "seat")
             }
             Spacer(minLength: 0)
-            Text(state.phase.title)
+            Text(phase.title)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
         }

@@ -65,6 +65,19 @@ public enum ShowPhase: String, Codable, Sendable, Hashable, CaseIterable {
     case ongoing
     /// 已结束。
     case ended
+
+    /// 系统把实时活动标成过时后的阶段。
+    ///
+    /// 活动创建时会把 `staleDate` 设为下一个阶段边界（开演/散场），因此
+    /// `isStale == true` 表示已经越过那个边界。没有这一步，岛会停在开演前，
+    /// 无界 timer 过了开演就会从倒计时变成正计时。
+    public var afterStale: ShowPhase {
+        switch self {
+        case .scheduled: .ongoing
+        case .ongoing: .ended
+        case .ended: .ended
+        }
+    }
 }
 
 /// 提醒与灵动岛的时间口径。

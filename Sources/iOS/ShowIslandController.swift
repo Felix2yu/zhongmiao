@@ -129,10 +129,19 @@ final class ShowIslandController {
         for show: Show,
         now: Date
     ) -> ActivityContent<ShowActivityAttributes.ContentState> {
+        let phase = show.phase(now: now)
         let state = ShowActivityAttributes.ContentState(
-            phase: show.phase(now: now),
+            phase: phase,
             endsAt: show.endsAt
         )
-        return ActivityContent(state: state, staleDate: nil)
+        // 把「下一个阶段边界」交给系统：开演时 scheduled → ongoing，
+        // 散场时 ongoing → ended。没有这个时间点，岛会一直停在开演前的状态，
+        // 无界 timer 就会从倒计时变成正计时。
+        let staleDate: Date? = switch phase {
+        case .scheduled: show.startsAt
+        case .ongoing: show.endsAt
+        case .ended: nil
+        }
+        return ActivityContent(state: state, staleDate: staleDate)
     }
 }
