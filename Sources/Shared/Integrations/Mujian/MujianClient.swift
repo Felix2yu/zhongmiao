@@ -36,14 +36,39 @@ struct MujianClient: Sendable {
     /// 没带的字段会被写成零值（实测只发 `{"watched":true}` 会把剧目名、座位、分类全清空）。
     /// 所以这里先取原始 JSON，只改 `watched` 再整份回写，未识别的字段也一并保留。
     func setWatched(id: String, watched: Bool) async throws -> MujianRecord {
+        var object = try await rawRecord(id: id)
+        object["watched"] = watched
+        return try await put(id: id, object: object, label: "幕间更新观看状态")
+    }
+
+    /// 编辑一场演出。同样走读—改—写，只覆盖表单里改过的字段。
+    func update(id: String, draft: MujianRecordDraft) async throws -> MujianRecord {
+        var object = try await rawRecord(id: id)
+        object["name"] = draft.name
+        object["date"] = draft.dateUnix
+        object["city"] = draft.city
+        object["address"] = draft.venue
+        object["seat"] = draft.seat
+        object["remark"] = draft.remark
+        object["categoryNames"] = draft.categoryNames
+        object["duration"] = draft.duration
+        object["rating"] = draft.rating
+        object["price"] = draft.price ?? NSNull()
+        return try await put(id: id, object: object, label: "幕间编辑演出")
+    }
+
+    private func rawRecord(id: String) async throws -> [String: Any] {
         let raw = try await http.data("/records/\(id)")
-        guard var object = try JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
+        guard let object = try JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
             throw IntegrationAPIError.decoding("幕间演出详情不是 JSON 对象")
         }
-        object["watched"] = watched
+        return object
+    }
+
+    private func put(id: String, object: [String: Any], label: String) async throws -> MujianRecord {
         let body = try JSONSerialization.data(withJSONObject: object)
         let data = try await http.data("/records/\(id)", method: "PUT", body: body)
-        return try decodeRecord(data, label: "幕间更新观看状态")
+        return try decodeRecord(data, label: label)
     }
 
     /// 录入一场演出。`date` 用 unix 秒，服务端要求 name 与 date 至少有一个。
@@ -55,6 +80,7 @@ struct MujianClient: Sendable {
         if !draft.remark.isEmpty { payload["remark"] = draft.remark }
         if !draft.categoryNames.isEmpty { payload["categoryNames"] = draft.categoryNames }
         if draft.duration > 0 { payload["duration"] = draft.duration }
+        if draft.rating > 0 { payload["rating"] = draft.rating }
         if let price = draft.price { payload["price"] = price }
 
         let body = try JSONSerialization.data(withJSONObject: payload)
@@ -64,6 +90,115 @@ struct MujianClient: Sendable {
 
     func categories() async throws -> [MujianCategory] {
         try await decode("/categories", label: "幕间剧种")
+    }
+
+    // MARK: - 照片
+
+    func photos(recordID: String) async throws -> [MujianPhoto] {
+        let list: MujianPhotoList = try await decode("/records/\(recordID)/photos", label: "幕间记录照片")
+        return list.photos
+    }
+
+    /// 先上传图片拿存储 key，再把它关联到记录上。
+    func uploadImage(_ data: Data) async throws -> MujianUploadResult {
+        let raw = try await http.multipart(
+            "/upload",
+            fileField: "file",
+            fileName: "photo.jpg",
+            mimeType: "image/jpeg",
+            fileData: data
+        )
+        do {
+            return try JSONDecoder().decode(MujianUploadResult.self, from: raw)
+        } catch {
+            throw IntegrationAPIError.decoding("幕间上传图片：\(error.localizedDescription)")
+        }
+    }
+
+    func addPhoto(recordID: String, key: String) async throws -> MujianPhoto {
+        let body = try JSONSerialization.data(withJSONObject: ["key": key])
+        let data = try await http.data("/records/\(recordID)/photos", method: "POST", body: body)
+        return try decodeRecordLike(data, label: "幕间关联照片")
+    }
+
+    func deletePhoto(recordID: String, photoID: String) async throws {
+        try await http.send("/records/\(recordID)/photos/\(photoID)", method: "DELETE")
+    }
+
+    // MARK: - 剧种与演员
+
+    func dramas() async throws -> [MujianDrama] {
+        try await decode("/dramas", label: "幕间剧种列表")
+    }
+
+    func createDrama(name: String) async throws -> MujianDrama {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "name": name,
+            "aliases": [],
+            "categoryNames": [],
+            "remark": ""
+        ])
+        let data = try await http.data("/dramas", method: "POST", body: body)
+        return try decodeRecordLike(data, label: "幕间新建剧种")
+    }
+
+    func deleteDrama(id: String) async throws {
+        try await http.send("/dramas/\(id)", method: "DELETE")
+    }
+
+    func artists() async throws -> [MujianArtist] {
+        try await decode("/artists", label: "幕间演员列表")
+    }
+
+    func createArtist(name: String) async throws -> MujianArtist {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "name": name,
+            "aliases": [],
+            "remark": "",
+            "cover": "",
+            "coverFile": "",
+            "coverThumb": "",
+            "bio": ""
+        ])
+        let data = try await http.data("/artists", method: "POST", body: body)
+        return try decodeRecordLike(data, label: "幕间新建演员")
+    }
+
+    func deleteArtist(id: String) async throws {
+        try await http.send("/artists/\(id)", method: "DELETE")
+    }
+
+    // MARK: - 场馆
+
+    func venues() async throws -> [MujianVenue] {
+        try await decode("/venues", label: "幕间场馆列表")
+    }
+
+    func createVenue(name: String, city: String, lat: Double, lng: Double) async throws -> MujianVenue {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "name": name,
+            "city": city,
+            "lat": lat,
+            "lng": lng
+        ])
+        let data = try await http.data("/venues", method: "POST", body: body)
+        return try decodeRecordLike(data, label: "幕间新建场馆")
+    }
+
+    /// 改名会同步改写引用旧场馆名的演出地址。
+    func updateVenue(id: String, name: String, city: String, lat: Double, lng: Double) async throws -> MujianVenue {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "name": name,
+            "city": city,
+            "lat": lat,
+            "lng": lng
+        ])
+        let data = try await http.data("/venues/\(id)", method: "PUT", body: body)
+        return try decodeRecordLike(data, label: "幕间编辑场馆")
+    }
+
+    func deleteVenue(id: String) async throws {
+        try await http.send("/venues/\(id)", method: "DELETE")
     }
 
     // MARK: - 解码
@@ -88,6 +223,14 @@ struct MujianClient: Sendable {
             throw IntegrationAPIError.decoding("\(label)：\(error.localizedDescription)")
         }
     }
+
+    private func decodeRecordLike<T: Decodable>(_ data: Data, label: String) throws -> T {
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("\(label)：\(error.localizedDescription)")
+        }
+    }
 }
 
 /// 录入表单的本地状态。只放服务端认得的字段。
@@ -100,7 +243,23 @@ struct MujianRecordDraft: Equatable, Sendable {
     var remark: String = ""
     var categoryNames: [String] = []
     var duration: Int = 0
+    var rating: Int = 0
     var price: Double?
+
+    init() {}
+
+    init(record: MujianRecord) {
+        name = record.name
+        date = record.startsAt ?? .now
+        city = record.city ?? ""
+        venue = record.address ?? ""
+        seat = record.seat ?? ""
+        remark = record.remark ?? ""
+        categoryNames = record.categoryNames ?? []
+        duration = record.duration ?? 0
+        rating = record.rating ?? 0
+        price = record.price
+    }
 
     var dateUnix: Int64 { Int64(date.timeIntervalSince1970) }
 

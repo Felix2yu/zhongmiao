@@ -100,6 +100,54 @@ final class ShenshiModel {
         busyHabitIDs.remove(habit.id)
     }
 
+    /// 新建或编辑任务。返回错误文案；nil 表示已保存并刷新。
+    func saveTask(
+        _ task: ShenshiTask?,
+        title: String,
+        notes: String,
+        dueDate: Date?,
+        priority: Int
+    ) async -> String? {
+        let day = dueDate.map(ShenshiDate.dayString(from:))
+        do {
+            if let task {
+                _ = try await client.updateTask(
+                    id: task.id,
+                    title: title,
+                    notes: notes,
+                    dueDate: day,
+                    priority: priority
+                )
+            } else {
+                _ = try await client.createTask(
+                    title: title,
+                    notes: notes,
+                    dueDate: day,
+                    priority: priority,
+                    clientID: UUID().uuidString
+                )
+            }
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "shenshi")
+            return message
+        }
+    }
+
+    func delete(_ task: ShenshiTask) async -> String? {
+        do {
+            try await client.deleteTask(id: task.id)
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "shenshi")
+            return message
+        }
+    }
+
     func habitStat(for habitID: Int64) -> ShenshiHabitStat? {
         snapshot?.habitStats.first { $0.habitId == habitID }
     }

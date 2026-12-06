@@ -19,6 +19,8 @@ final class ShowScheduler: @unchecked Sendable {
         var coversRequested = 0
         /// 封面成功下载并转码的条数。
         var coversReady = 0
+        /// 有封面地址但准备失败的条数（下载、转码或附件初始化）。
+        var coversFailed = 0
     }
 
     static let categoryIdentifier = "im.yufei.zhongmiao.show"
@@ -132,6 +134,8 @@ final class ShowScheduler: @unchecked Sendable {
             }
         }
         outcome.coversReady = covers.count
+        // 未授权时不算失败：授权后的下一次 sync 会补齐附件。
+        outcome.coversFailed = canAttachCover ? outcome.coversRequested - covers.count : 0
 
         var added = 0
         for item in items {

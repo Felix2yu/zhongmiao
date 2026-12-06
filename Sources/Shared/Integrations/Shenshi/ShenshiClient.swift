@@ -66,6 +66,63 @@ struct ShenshiClient: Sendable {
         try await http.send("/habits/\(id)/check", method: "POST", body: Data("{}".utf8))
     }
 
+    /// 新建任务。`clientId` 让服务端对重复提交（超时重试）去重。
+    func createTask(
+        title: String,
+        notes: String,
+        dueDate: String?,
+        priority: Int,
+        clientID: String
+    ) async throws -> ShenshiTask {
+        var body: [String: Any] = [
+            "title": title,
+            "notes": notes,
+            "priority": priority,
+            "clientId": clientID
+        ]
+        if let dueDate { body["dueDate"] = dueDate }
+        return try await taskRequest("/tasks", method: "POST", body: body, label: "慎始新建任务")
+    }
+
+    /// 编辑任务。未传日期是「不改」，显式 null 才是清空——这里统一按当前表单状态发送。
+    func updateTask(
+        id: Int64,
+        title: String,
+        notes: String,
+        dueDate: String?,
+        priority: Int
+    ) async throws -> ShenshiTask {
+        let body: [String: Any] = [
+            "title": title,
+            "notes": notes,
+            "priority": priority,
+            "dueDate": dueDate ?? NSNull()
+        ]
+        return try await taskRequest("/tasks/\(id)", method: "PATCH", body: body, label: "慎始编辑任务")
+    }
+
+    func deleteTask(id: Int64) async throws {
+        try await http.send("/tasks/\(id)", method: "DELETE")
+    }
+
+    private func taskRequest(
+        _ path: String,
+        method: String,
+        body: [String: Any],
+        label: String
+    ) async throws -> ShenshiTask {
+        let data = try await http.data(
+            path,
+            method: method,
+            body: try JSONSerialization.data(withJSONObject: body)
+        )
+        do {
+            return try JSONDecoder().decode(ShenshiTask.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("\(label)：\(error.localizedDescription)")
+        }
+    }
+
     private struct DoneBody: Encodable {
         let completed: Bool
     }

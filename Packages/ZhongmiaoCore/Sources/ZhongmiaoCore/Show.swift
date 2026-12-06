@@ -135,6 +135,40 @@ extension Show {
     }
 }
 
+// MARK: - 幕间封面地址
+
+/// 把服务返回的站内资源路径（`/uploads/...`）解析成可直接请求的绝对 URL。
+/// 站内路径必须保留 `baseURL` 的路径前缀——「子路径」地址模式下站点挂在
+/// `/mujian/` 之类的前缀下，直接按根路径解析会 404。
+public enum ServiceAssetURL {
+
+    public static func resolve(_ raw: String?, baseURL: URL?) -> URL? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        if raw.hasPrefix("data:") { return nil }
+        if let absolute = URL(string: raw), absolute.scheme != nil {
+            return absolute
+        }
+        guard let baseURL, let scheme = baseURL.scheme, let host = baseURL.host else { return nil }
+
+        let prefix = baseURL.path.hasSuffix("/") ? String(baseURL.path.dropLast()) : baseURL.path
+        let path = raw.hasPrefix("/") ? raw : "/" + raw
+        var origin = "\(scheme)://\(host)"
+        if let port = baseURL.port { origin += ":\(port)" }
+        // 直接用 URL(string:) 保留后端已经做过的百分号转义，避免二次编码。
+        return URL(string: origin + prefix + path)
+    }
+}
+
+/// 幕间封面的地址解析（复用统一的站内资源规则）。
+public enum MujianCoverURL {
+
+    public static func resolve(_ raw: String?, baseURL: URL?) -> URL? {
+        ServiceAssetURL.resolve(raw, baseURL: baseURL)
+    }
+}
+
 // MARK: - 幕间 API
 
 /// 幕间 `GET /api/records/upcoming` 的返回体。
@@ -205,13 +239,7 @@ public struct MujianUpcomingRecord: Decodable, Sendable {
             show.url = baseURL.appending(path: "records").appending(path: id)
         }
         // 幕间返回的是站内路径（`/uploads/...`）或 S3 绝对地址；后者原样使用。
-        if let raw = coverUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            if let absolute = URL(string: raw), absolute.scheme != nil {
-                show.coverURL = absolute
-            } else if let baseURL {
-                show.coverURL = URL(string: raw, relativeTo: baseURL)?.absoluteURL
-            }
-        }
+        show.coverURL = MujianCoverURL.resolve(coverUrl, baseURL: baseURL)
         return show
     }
 }

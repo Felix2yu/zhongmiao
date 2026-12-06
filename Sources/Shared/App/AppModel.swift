@@ -348,8 +348,9 @@ final class AppModel {
         let outcome = await showScheduler.sync(shows, lead: settings.showsReminderLead)
         // 只在真的排了新提醒时记录，避免每次刷新都刷一条。
         if outcome.scheduled > 0 {
+            let failed = outcome.coversFailed > 0 ? "，失败 \(outcome.coversFailed)" : ""
             appendLog(
-                "演出提醒：排程 \(outcome.scheduled) 条，封面 \(outcome.coversReady)/\(outcome.coversRequested)"
+                "演出提醒：排程 \(outcome.scheduled) 条，封面 \(outcome.coversReady)/\(outcome.coversRequested)\(failed)"
             )
         }
     }

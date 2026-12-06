@@ -64,6 +64,91 @@ struct QingyeClient: Sendable {
 
     /// 新建植物。字段名与后端 plantBody 一一对应。
     func createPlant(_ draft: QingyePlantDraft) async throws -> QingyePlant {
+        try await post("/plants", body: try plantBody(draft))
+    }
+
+    /// 编辑植物。服务端是整行覆盖，photo / attributes 必须原样带回，否则会被清空。
+    func updatePlant(id: Int, draft: QingyePlantDraft) async throws -> QingyePlant {
+        try await put("/plants/\(id)", body: try plantBody(draft))
+    }
+
+    func deletePlant(id: Int) async throws {
+        try await http.send("/plants/\(id)", method: "DELETE")
+    }
+
+    /// 上传/替换植物头像，multipart 字段为 `image`。
+    func uploadPlantPhoto(id: Int, imageData: Data) async throws -> QingyePlant {
+        let data = try await http.multipart(
+            "/plants/\(id)/photo",
+            fileField: "image",
+            fileName: "photo.jpg",
+            mimeType: "image/jpeg",
+            fileData: imageData
+        )
+        return try decode(try IntegrationEnvelope.unwrapCode(data), path: "/plants/\(id)/photo")
+    }
+
+    // MARK: - 房间
+
+    func createRoom(name: String, isOutdoor: Bool, sort: Int, icon: String) async throws -> QingyeRoom {
+        try await post("/rooms", body: try roomBody(name: name, isOutdoor: isOutdoor, sort: sort, icon: icon))
+    }
+
+    func updateRoom(id: Int, name: String, isOutdoor: Bool, sort: Int, icon: String) async throws -> QingyeRoom {
+        try await put("/rooms/\(id)", body: try roomBody(name: name, isOutdoor: isOutdoor, sort: sort, icon: icon))
+    }
+
+    func deleteRoom(id: Int) async throws {
+        try await http.send("/rooms/\(id)", method: "DELETE")
+    }
+
+    private func roomBody(name: String, isOutdoor: Bool, sort: Int, icon: String) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "name": name,
+            "sort": sort,
+            "isOutdoor": isOutdoor,
+            "icon": icon
+        ])
+    }
+
+    // MARK: - 养护照片
+
+    func diaries(page: Int = 1, pageSize: Int = 30, plantID: Int? = nil) async throws -> QingyeDiaryPage {
+        var query = [
+            URLQueryItem(name: "page", value: String(page)),
+            URLQueryItem(name: "pageSize", value: String(pageSize))
+        ]
+        if let plantID { query.append(URLQueryItem(name: "plantId", value: String(plantID))) }
+        return try await get("/diaries", query: query)
+    }
+
+    /// 上传一张养护照片。后端是 multipart，一次只收一张图。
+    func uploadDiary(
+        plantID: Int,
+        imageData: Data,
+        caption: String,
+        takenAt: Date
+    ) async throws -> QingyeDiary {
+        let data = try await http.multipart(
+            "/diaries",
+            fields: [
+                "plantId": String(plantID),
+                "caption": caption,
+                "takenAt": QingyeDate.string(from: takenAt)
+            ],
+            fileField: "image",
+            fileName: "photo.jpg",
+            mimeType: "image/jpeg",
+            fileData: imageData
+        )
+        return try decode(try IntegrationEnvelope.unwrapCode(data), path: "/diaries")
+    }
+
+    func deleteDiary(id: Int) async throws {
+        try await http.send("/diaries/\(id)", method: "DELETE")
+    }
+
+    private func plantBody(_ draft: QingyePlantDraft) throws -> Data {
         struct Body: Encodable {
             let name: String
             let species: String
@@ -75,20 +160,19 @@ struct QingyeClient: Sendable {
             let acquiredDate: String
             let attributes: String
         }
-        let body = try JSONEncoder().encode(
+        return try JSONEncoder().encode(
             Body(
                 name: draft.name,
                 species: draft.species,
-                photo: "",
+                photo: draft.photo,
                 roomId: draft.roomID,
                 note: draft.note,
                 location: draft.location,
                 lightReq: draft.lightRequirement,
                 acquiredDate: draft.acquiredDate,
-                attributes: ""
+                attributes: draft.attributes
             )
         )
-        return try await post("/plants", body: body)
     }
 
     /// 单株植物的完整档案。
@@ -119,6 +203,10 @@ struct QingyeClient: Sendable {
 
     private func post<T: Decodable>(_ path: String, body: Data) async throws -> T {
         try decode(try await http.data(path, method: "POST", body: body), path: path)
+    }
+
+    private func put<T: Decodable>(_ path: String, body: Data) async throws -> T {
+        try decode(try await http.data(path, method: "PUT", body: body), path: path)
     }
 
     private func decode<T: Decodable>(_ data: Data, path: String) throws -> T {

@@ -84,6 +84,45 @@ struct BiliHistoryClient: Sendable {
         return try decode(payload, path: "/categories/main-categories")
     }
 
+    /// 视频详情。只查数据库，不触发 B 站实时拉取。
+    func videoInfo(bvid: String) async throws -> BiliVideoInfo {
+        let data = try await http.data("/video_details/info/\(bvid)")
+        let payload = try unwrapStatus(data)
+        if let info = try? JSONDecoder().decode(BiliVideoInfo.self, from: payload) {
+            return info
+        }
+        // 兼容把详情包在 video / info 键下的版本。
+        if let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] {
+            for key in ["video", "info"] {
+                if let nested = object[key],
+                   let nestedData = try? JSONSerialization.data(withJSONObject: nested),
+                   let info = try? JSONDecoder().decode(BiliVideoInfo.self, from: nestedData) {
+                    return info
+                }
+            }
+        }
+        throw IntegrationAPIError.decoding("拾帧集视频详情格式不符")
+    }
+
+    /// 删除观看历史。后端只实现了按 bvid 的批量软删除，且没有恢复接口。
+    func deleteHistory(bvids: [String]) async throws {
+        guard !bvids.isEmpty else { return }
+        let body = try JSONSerialization.data(withJSONObject: ["bvids": bvids])
+        let data = try await http.data("/delete/batch-delete", method: "DELETE", body: body)
+        _ = try unwrapStatus(data)
+    }
+
+    /// 更新一条观看记录的备注。按 bvid + view_at 定位（同一视频多次观看各有一条）。
+    func updateRemark(bvid: String, viewAt: Int64, remark: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "bvid": bvid,
+            "view_at": viewAt,
+            "remark": remark
+        ])
+        let data = try await http.data("/history/update-remark", method: "POST", body: body)
+        _ = try unwrapStatus(data)
+    }
+
     private func unwrapStatus(_ data: Data) throws -> Data {
         try IntegrationEnvelope.unwrapStatus(data)
     }

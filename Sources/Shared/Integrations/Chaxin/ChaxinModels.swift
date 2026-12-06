@@ -83,3 +83,48 @@ enum ChaxinDate {
         return date.formatted(style)
     }
 }
+
+/// 察新的安全设置视图：后端不回显 GitHub Token 原文，只给是否已配置与末四位提示。
+struct ChaxinPublicSettings: Codable, Hashable, Sendable {
+    var githubTokenSet: Bool
+    var githubTokenHint: String
+    var notifyURL: String?
+    var pollInterval: String?
+    var notifyOnFirstRun: Bool?
+    var monitorNewStars: Bool?
+    var maxNotifications: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case notifyURL = "notify_url"
+        case pollInterval = "poll_interval"
+        case notifyOnFirstRun = "notify_on_first_run"
+        case monitorNewStars = "monitor_new_stars"
+        case maxNotifications = "max_notifications"
+        case githubTokenSet = "github_token_set"
+        case githubTokenHint = "github_token_hint"
+    }
+}
+
+struct ChaxinTokenResult: Codable, Sendable {
+    var githubTokenSet: Bool
+    var githubTokenHint: String
+    var verify: Verify?
+
+    struct Verify: Codable, Sendable {
+        var tokenValid: Bool
+        var tokenError: String?
+        var username: String?
+
+        enum CodingKeys: String, CodingKey {
+            case username
+            case tokenValid = "token_valid"
+            case tokenError = "token_error"
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case verify
+        case githubTokenSet = "github_token_set"
+        case githubTokenHint = "github_token_hint"
+    }
+}

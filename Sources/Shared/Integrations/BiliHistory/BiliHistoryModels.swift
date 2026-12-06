@@ -12,6 +12,8 @@ struct BiliDailyCount: Codable, Hashable, Sendable {
 
 struct BiliHistoryRecord: Codable, Hashable, Sendable, Identifiable {
     var id: Int64
+    /// 删除与详情接口都按 bvid 定位，旧记录可能没有。
+    var bvid: String?
     var title: String
     var authorName: String?
     var viewAt: Int64?
@@ -20,13 +22,16 @@ struct BiliHistoryRecord: Codable, Hashable, Sendable, Identifiable {
     var cover: String?
     var viewTime: String?
     var isFinish: Int?
+    var remark: String?
+    var remarkTime: Int64?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, duration, progress, cover
+        case id, bvid, title, duration, progress, cover, remark
         case authorName = "author_name"
         case viewAt = "view_at"
         case viewTime = "view_time"
         case isFinish = "is_finish"
+        case remarkTime = "remark_time"
     }
 
     var watchedDate: Date? {
@@ -39,6 +44,28 @@ struct BiliHistoryRecord: Codable, Hashable, Sendable, Identifiable {
 struct BiliHistoryPageData: Codable, Sendable {
     var records: [BiliHistoryRecord]
     var total: Int64?
+}
+
+/// 视频详情（`/api/video_details/info/:bvid`）。
+struct BiliVideoInfo: Codable, Hashable, Sendable {
+    var bvid: String?
+    var title: String?
+    var ownerName: String?
+    var pic: String?
+    var duration: Int?
+    var desc: String?
+    var pubdate: Int64?
+    var originalURL: String?
+    var statView: Int64?
+    var statLike: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case bvid, title, pic, duration, desc, pubdate
+        case ownerName = "owner_name"
+        case originalURL = "original_url"
+        case statView = "stat_view"
+        case statLike = "stat_like"
+    }
 }
 
 /// 主分类。后端返回 [{name, image}]（注意字段是 name，不是 main_category）。

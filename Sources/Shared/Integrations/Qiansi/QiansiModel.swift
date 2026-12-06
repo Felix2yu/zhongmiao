@@ -214,6 +214,20 @@ final class QiansiModel {
         snapshot?.anniversaries.first { $0.id == id }
     }
 
+    /// 编辑联系人。成功返回 nil，失败返回错误文案。
+    func updatePerson(_ person: QiansiPerson) async -> String? {
+        do {
+            _ = try await client.updatePerson(person)
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            self.error = message
+            center.reportError(error, for: "qiansi")
+            return message
+        }
+    }
+
     func createEvent(
         title: String,
         date: Date,

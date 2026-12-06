@@ -181,6 +181,32 @@ final class NtfyModel {
         }
     }
 
+    /// 发布消息。成功返回 nil，失败返回错误文案。
+    func publish(topic: String, title: String, message: String, priority: Int) async -> String? {
+        let trimmedTopic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTopic.isEmpty else { return "请选择一个主题" }
+        guard !trimmedMessage.isEmpty else { return "消息内容不能为空" }
+        do {
+            try await client.publish(
+                topic: trimmedTopic,
+                message: trimmedMessage,
+                title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                priority: priority
+            )
+            if selectedTopic == trimmedTopic {
+                await loadMessages()
+            } else {
+                await selectTopic(trimmedTopic)
+            }
+            return nil
+        } catch {
+            let text = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "ntfy")
+            return text
+        }
+    }
+
     private func saveCache() async {
         let snapshot = NtfySnapshot(
             topics: topics,

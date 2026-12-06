@@ -147,3 +147,23 @@ struct YuexiRecords: Codable, Hashable, Sendable {
         case periods, ovulations, records, persons
     }
 }
+
+/// 每日记录：流量、症状、体重体温。flow_level 1=少 / 2=中 / 3=多。
+struct YuexiDailyLog: Codable, Hashable, Sendable, Identifiable {
+    var id: Int64
+    var personId: Int64
+    var date: String
+    var flowLevel: Int?
+    var symptoms: String
+    var note: String
+    var weight: Double?
+    var temperature: Double?
+    var createdAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, date, symptoms, note, weight, temperature
+        case personId = "person_id"
+        case flowLevel = "flow_level"
+        case createdAt = "created_at"
+    }
+}

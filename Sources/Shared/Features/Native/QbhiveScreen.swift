@@ -11,6 +11,7 @@ struct QbhiveScreen: View {
 
     @State private var store: QbhiveModel
     @State private var showCredential = false
+    @State private var showAddTorrent = false
 
     init(
         service: ServiceDefinition,
@@ -105,7 +106,7 @@ struct QbhiveScreen: View {
                     Label("删除种子与高级设置", systemImage: "safari")
                 }
             } footer: {
-                Text("原生只做可逆的暂停、继续与校验；删除文件、RSS 编辑、文件管理仍在网页版。")
+                Text("原生支持添加下载、暂停/继续、校验与单任务上传限速；删除文件、RSS 编辑、文件管理仍在网页版。")
             }
         }
         .navigationTitle(service.name)
@@ -113,6 +114,14 @@ struct QbhiveScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showAddTorrent = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("添加下载")
+            }
             ToolbarItem(placement: .primaryAction) {
                 IntegrationScreenMenu(service: service, definition: definition) {
                     Task { await store.refresh() }
@@ -134,6 +143,17 @@ struct QbhiveScreen: View {
         }
         .sheet(isPresented: $showCredential) {
             CredentialSheet(definition: definition, service: service)
+        }
+        .sheet(isPresented: $showAddTorrent) {
+            QbhiveAddTorrentSheet { urls, savePath, category, tags, stopped in
+                await store.addTorrent(
+                    urls: urls,
+                    savePath: savePath,
+                    category: category,
+                    tags: tags,
+                    stopped: stopped
+                )
+            }
         }
     }
 
@@ -268,6 +288,18 @@ struct QbhiveScreen: View {
                         actionButton("暂停", action: "pause", torrent: torrent)
                     }
                     actionButton("校验", action: "recheck", torrent: torrent)
+                    Menu("限速") {
+                        Button("不限速") {
+                            Task { await store.setUploadLimit(0, on: torrent) }
+                        }
+                        ForEach([128, 512, 1024, 2048, 5120], id: \.self) { kb in
+                            Button("上传 \(kb) KB/s") {
+                                Task { await store.setUploadLimit(kb, on: torrent) }
+                            }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             }
         }
@@ -297,4 +329,85 @@ private func formatBytes(_ value: Int64) -> String {
         index += 1
     }
     return String(format: amount >= 100 ? "%.0f %@" : "%.1f %@", amount, units[index])
+}
+
+// MARK: - 添加下载
+
+private struct QbhiveAddTorrentSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let onSubmit: (String, String, String, String, Bool) async -> String?
+
+    @State private var urls = ""
+    @State private var savePath = ""
+    @State private var category = ""
+    @State private var tags = ""
+    @State private var stopped = false
+    @State private var isSaving = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("磁力链接或种子地址（可多行）", text: $urls, axis: .vertical)
+                        .lineLimit(3...8)
+                        .zmPlainTextInput()
+                } footer: {
+                    Text("只接受 magnet: 与 http(s) 链接，多行会一次提交多个任务。")
+                }
+
+                Section("可选") {
+                    TextField("保存路径（留空用 qB 默认）", text: $savePath)
+                        .zmPlainTextInput()
+                    TextField("分类", text: $category)
+                        .zmPlainTextInput()
+                    TextField("标签（逗号分隔）", text: $tags)
+                        .zmPlainTextInput()
+                    Toggle("添加后暂停", isOn: $stopped)
+                }
+
+                if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("添加下载")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "提交中…" : "添加") {
+                        Task { await submit() }
+                    }
+                    .disabled(isSaving || urls.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func submit() async {
+        guard !isSaving else { return }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+        let message = await onSubmit(
+            urls.trimmingCharacters(in: .whitespacesAndNewlines),
+            savePath.trimmingCharacters(in: .whitespacesAndNewlines),
+            category.trimmingCharacters(in: .whitespacesAndNewlines),
+            tags.trimmingCharacters(in: .whitespacesAndNewlines),
+            stopped
+        )
+        if let message {
+            error = message
+        } else {
+            dismiss()
+        }
+    }
 }

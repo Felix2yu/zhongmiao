@@ -68,4 +68,23 @@ struct NtfyClient: Sendable {
     func delete(topic: String, id: String) async throws {
         try await http.send("/\(topic)/\(id)", method: "DELETE")
     }
+
+    /// 发布一条消息。ntfy 用 PUT /{topic}，正文是纯文本，标题与优先级走请求头。
+    func publish(
+        topic: String,
+        message: String,
+        title: String?,
+        priority: Int?
+    ) async throws {
+        var headers: [String: String] = [:]
+        if let title, !title.isEmpty { headers["Title"] = title }
+        if let priority { headers["Priority"] = String(priority) }
+        try await http.send(
+            "/\(topic)",
+            method: "PUT",
+            body: Data(message.utf8),
+            contentType: "text/plain; charset=utf-8",
+            headers: headers
+        )
+    }
 }

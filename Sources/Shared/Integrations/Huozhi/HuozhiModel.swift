@@ -78,12 +78,14 @@ final class HuozhiModel {
                 async let categoriesTask = client.categories(bookID: book.id)
                 async let assetsTask = client.assets(bookID: book.id)
                 async let transactionsTask = client.transactions(bookID: book.id, pageSize: 20)
+                async let budgetsTask = client.budgets(bookID: book.id)
 
                 let accountsValue = try await accountsTask
                 let categoriesValue = try await categoriesTask
                 let assetsValue = try await assetsTask
                 let transactionsValue = try await transactionsTask
                 let cards = (try? await client.creditSummary()) ?? []
+                let budgets = (try? await budgetsTask) ?? []
 
                 return HuozhiSnapshot(
                     user: user,
@@ -94,7 +96,8 @@ final class HuozhiModel {
                     categories: categoriesValue,
                     assets: assetsValue,
                     creditCards: cards,
-                    transactions: transactionsValue
+                    transactions: transactionsValue,
+                    budgets: budgets
                 )
             }
             snapshot = value
@@ -112,6 +115,24 @@ final class HuozhiModel {
     func selectBook(_ id: Int) {
         selectedBookID = id
         Task { await refresh() }
+    }
+
+    /// 新建账本后选中它并刷新。返回错误文案；nil 表示成功。
+    func createBook(name: String) async -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "账本名称不能为空" }
+        do {
+            let book = try await withAuth { jwt in
+                try await client(jwt: jwt).createBook(name: trimmed)
+            }
+            selectedBookID = book.id
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "huozhi")
+            return message
+        }
     }
 
     // MARK: - 写入
@@ -255,6 +276,25 @@ final class HuozhiModel {
                 creditLimit: account.creditLimit
             )
         }
+    }
+
+    var budgets: [HuozhiBudget] {
+        snapshot?.budgets ?? []
+    }
+
+    /// 预算行显示的分类名；总预算（categoryId = 0）显示「总预算」。
+    func budgetTitle(_ budget: HuozhiBudget) -> String {
+        guard let categoryID = budget.categoryId, categoryID != 0 else { return "总预算" }
+        guard let tree = snapshot?.categories else { return "分类预算" }
+        let all = tree.expense + tree.income + tree.system
+        func find(_ nodes: [HuozhiCategory]) -> String? {
+            for node in nodes {
+                if node.id == categoryID { return node.name }
+                if let children = node.children, let name = find(children) { return name }
+            }
+            return nil
+        }
+        return find(all) ?? "分类预算"
     }
 
     func account(id: Int?) -> HuozhiAccount? {

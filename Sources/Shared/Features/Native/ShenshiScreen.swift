@@ -15,6 +15,14 @@ struct ShenshiScreen: View {
     @State private var showCredential = false
     /// 要滚动过去的那条任务。
     @State private var focusID: String?
+    @State private var editor: TaskEditorRequest?
+    @State private var pendingDelete: ShenshiTask?
+    @State private var actionError: String?
+
+    private struct TaskEditorRequest: Identifiable {
+        let id = UUID()
+        var task: ShenshiTask?
+    }
 
     init(
         service: ServiceDefinition,
@@ -45,6 +53,14 @@ struct ShenshiScreen: View {
                             onRetry: { Task { await store.refresh() } }
                         )
                         .listRowInsets(EdgeInsets())
+                    }
+                }
+
+                if let actionError {
+                    Section {
+                        Text(actionError)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
                     }
                 }
 
@@ -95,7 +111,7 @@ struct ShenshiScreen: View {
                     Label("完整任务与项目管理", systemImage: "safari")
                 }
             } footer: {
-                Text("原生只做查看、完成与习惯打卡；任务编辑、复盘和 CalDAV 仍在网页版。")
+                Text("新建、编辑、删除任务与习惯打卡已可在原生完成；复盘、批量与 CalDAV 仍在网页版。")
             }
             }
             .onChange(of: focusID) { _, newValue in
@@ -110,6 +126,14 @@ struct ShenshiScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    editor = TaskEditorRequest(task: nil)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("新建任务")
+            }
             ToolbarItem(placement: .primaryAction) {
                 IntegrationScreenMenu(service: service, definition: definition) {
                     Task { await store.refresh() }
@@ -135,6 +159,32 @@ struct ShenshiScreen: View {
         }
         .sheet(isPresented: $showCredential) {
             CredentialSheet(definition: definition, service: service)
+        }
+        .sheet(item: $editor) { request in
+            TaskEditorView(task: request.task) { title, notes, due, priority in
+                await store.saveTask(
+                    request.task,
+                    title: title,
+                    notes: notes,
+                    dueDate: due,
+                    priority: priority
+                )
+            }
+        }
+        .confirmationDialog(
+            "删除任务",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            presenting: pendingDelete
+        ) { task in
+            Button("删除", role: .destructive) {
+                Task { actionError = await store.delete(task) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { task in
+            Text("「\(task.title)」会从慎始的任务列表移除。")
         }
     }
 
@@ -243,7 +293,7 @@ struct ShenshiScreen: View {
             }
 
             if expanded {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     if let notes = task.notes, !notes.isEmpty {
                         Text(notes)
                             .zmFont(.caption)
@@ -254,6 +304,21 @@ struct ShenshiScreen: View {
                             .zmFont(.caption2)
                             .foregroundStyle(.tertiary)
                     }
+                    HStack(spacing: 16) {
+                        Button {
+                            editor = TaskEditorRequest(task: task)
+                        } label: {
+                            Label("编辑", systemImage: "square.and.pencil")
+                                .zmFont(.caption)
+                        }
+                        Button(role: .destructive) {
+                            pendingDelete = task
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                                .zmFont(.caption)
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.leading, 34)
                 .transition(.opacity)
@@ -302,6 +367,102 @@ struct ShenshiScreen: View {
         case 3: "高"
         case 2: "中"
         default: "低"
+        }
+    }
+}
+
+// MARK: - 任务编辑
+
+private struct TaskEditorView: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let task: ShenshiTask?
+    let onSubmit: (String, String, Date?, Int) async -> String?
+
+    @State private var title: String
+    @State private var notes: String
+    @State private var hasDueDate: Bool
+    @State private var dueDate: Date
+    @State private var priority: Int
+    @State private var isSaving = false
+    @State private var error: String?
+
+    init(
+        task: ShenshiTask?,
+        onSubmit: @escaping (String, String, Date?, Int) async -> String?
+    ) {
+        self.task = task
+        self.onSubmit = onSubmit
+        _title = State(initialValue: task?.title ?? "")
+        _notes = State(initialValue: task?.notes ?? "")
+        let due = ShenshiDate.day(from: task?.dueDate)
+        _hasDueDate = State(initialValue: due != nil)
+        _dueDate = State(initialValue: due ?? .now)
+        _priority = State(initialValue: task?.priority ?? 0)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("任务标题", text: $title)
+                        .zmPlainTextInput()
+                    TextField("备注", text: $notes, axis: .vertical)
+                        .lineLimit(2...5)
+                }
+
+                Section("时间与优先级") {
+                    Toggle("设置截止日期", isOn: $hasDueDate)
+                    if hasDueDate {
+                        DatePicker("截止日期", selection: $dueDate, displayedComponents: .date)
+                    }
+                    Picker("优先级", selection: $priority) {
+                        Text("低").tag(0)
+                        Text("中").tag(2)
+                        Text("高").tag(3)
+                    }
+                }
+
+                if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle(task == nil ? "新建任务" : "编辑任务")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中…" : "保存") {
+                        Task { await save() }
+                    }
+                    .disabled(isSaving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func save() async {
+        guard !isSaving else { return }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+        let message = await onSubmit(
+            title.trimmingCharacters(in: .whitespacesAndNewlines),
+            notes.trimmingCharacters(in: .whitespacesAndNewlines),
+            hasDueDate ? dueDate : nil,
+            priority
+        )
+        if let message {
+            error = message
+        } else {
+            dismiss()
         }
     }
 }

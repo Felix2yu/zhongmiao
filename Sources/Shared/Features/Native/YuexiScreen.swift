@@ -15,6 +15,11 @@ struct YuexiScreen: View {
     @State private var showPersonSheet = false
     /// 写操作的错误。静默吞掉会变成「点了没反应」。
     @State private var actionError: String?
+    /// 记录历史当前浏览的月份。
+    @State private var monthDate = Date()
+    @State private var monthRecords: YuexiRecords?
+    @State private var isLoadingMonth = false
+    @State private var selectedRecord: YuexiRecord?
 
     init(
         service: ServiceDefinition,
@@ -133,34 +138,94 @@ struct YuexiScreen: View {
                 }
             }
 
-            if let records = store.snapshot?.records, !records.records.isEmpty {
-                Section {
+            let displayRecords = monthRecords ?? store.snapshot?.records
+            Section {
+                HStack(spacing: 14) {
+                    Button {
+                        shiftMonth(-1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .buttonStyle(.plain)
+                    Text(monthTitle)
+                        .zmFont(.subheadline, weight: .semibold)
+                        .frame(minWidth: 90)
+                    Button {
+                        shiftMonth(1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    if isLoadingMonth {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+
+                if let records = displayRecords, !records.records.isEmpty {
                     ForEach(records.records.sorted { $0.startDate > $1.startDate }) { record in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(record.startDate)
-                                    .zmFont(.subheadline, monospacedDigit: true)
-                                if !record.note.isEmpty {
-                                    Text(record.note)
-                                        .zmFont(.caption2)
+                        Button {
+                            selectedRecord = record
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(record.startDate)
+                                        .zmFont(.subheadline, monospacedDigit: true)
+                                    if !record.note.isEmpty {
+                                        Text(record.note)
+                                            .zmFont(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                if let end = record.endDate, !end.isEmpty {
+                                    Text("至 \(end)")
+                                        .zmFont(.caption2, monospacedDigit: true)
                                         .foregroundStyle(.secondary)
+                                } else {
+                                    CapsuleTag(text: "进行中", tint: .orange)
                                 }
                             }
-                            Spacer()
-                            if let end = record.endDate, !end.isEmpty {
-                                Text("至 \(end)")
-                                    .zmFont(.caption2, monospacedDigit: true)
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                CapsuleTag(text: "进行中", tint: .orange)
-                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     }
-                } header: {
-                    Text("记录历史")
-                } footer: {
-                    Text("只显示本月记录；跨月查询、统计与导出仍在网页版。")
+                } else {
+                    Text(isLoadingMonth ? "正在读取…" : "这个月没有记录")
+                        .zmFont(.caption)
+                        .foregroundStyle(.secondary)
                 }
+            } header: {
+                Text("记录历史")
+            } footer: {
+                Text("可切换月份查看历史；统计与导出仍在网页版。")
+            }
+
+            Section {
+                NavigationLink {
+                    YuexiPersonManagerView(
+                        baseURL: baseURL,
+                        center: store.center,
+                        persons: persons
+                    ) {
+                        Task { await store.refresh() }
+                    }
+                } label: {
+                    Label("记录人", systemImage: "person.2")
+                }
+
+                NavigationLink {
+                    YuexiDailyLogView(
+                        baseURL: baseURL,
+                        center: store.center,
+                        persons: persons
+                    )
+                } label: {
+                    Label("每日记录", systemImage: "calendar.badge.clock")
+                }
+            } footer: {
+                Text("记录人与日记录入已可在原生完成；统计与导出仍在网页版。")
             }
 
             Section {
@@ -227,7 +292,7 @@ struct YuexiScreen: View {
             CredentialSheet(definition: definition, service: service)
         }
         .sheet(isPresented: $showRecordSheet) {
-            YuexiRecordSheet(persons: store.snapshot?.records?.persons ?? []) { personID, start, end, note in
+            YuexiRecordSheet(persons: persons) { personID, start, end, note in
                 await createRecord(personID: personID, start: start, end: end, note: note)
             }
         }
@@ -236,10 +301,43 @@ struct YuexiScreen: View {
                 await createPerson(name: name, cycleLength: cycle, periodLength: period)
             }
         }
+        .sheet(item: $selectedRecord) { record in
+            YuexiRecordEditorSheet(record: record) { start, end, note in
+                await updateRecord(record, start: start, end: end, note: note)
+            } onDelete: {
+                await deleteRecord(record)
+            }
+        }
     }
 
     private var persons: [YuexiPerson] {
-        store.snapshot?.records?.persons ?? []
+        monthRecords?.persons ?? store.snapshot?.records?.persons ?? []
+    }
+
+    private var monthTitle: String {
+        monthDate.formatted(.dateTime.year().month())
+    }
+
+    private func shiftMonth(_ delta: Int) {
+        guard let next = Calendar.current.date(byAdding: .month, value: delta, to: monthDate) else { return }
+        monthDate = next
+        Task { await loadMonth(next) }
+    }
+
+    private func loadMonth(_ date: Date) async {
+        guard !isLoadingMonth else { return }
+        isLoadingMonth = true
+        defer { isLoadingMonth = false }
+        guard let cookie = await authorizedCookie() else { return }
+        let calendar = Calendar.current
+        do {
+            monthRecords = try await YuexiClient(baseURL: baseURL, cookie: cookie).records(
+                year: calendar.component(.year, from: date),
+                month: calendar.component(.month, from: date)
+            )
+        } catch {
+            actionError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
     }
 
     /// 运行时 Cookie 只在本次会话有效，冷启动或过期时先静默重登一次，
@@ -267,7 +365,7 @@ struct YuexiScreen: View {
             return message
         }
         do {
-            try await YuexiClient(baseURL: baseURL, cookie: cookie).createPerson(
+            _ = try await YuexiClient(baseURL: baseURL, cookie: cookie).createPerson(
                 name: name,
                 cycleLength: cycleLength,
                 periodLength: periodLength
@@ -294,7 +392,7 @@ struct YuexiScreen: View {
             return credentialError
         }
         do {
-            try await YuexiClient(baseURL: baseURL, cookie: cookie).createRecord(
+            _ = try await YuexiClient(baseURL: baseURL, cookie: cookie).createRecord(
                 personID: personID,
                 startDate: Self.dayString(start),
                 endDate: end.map(Self.dayString),
@@ -302,12 +400,54 @@ struct YuexiScreen: View {
             )
             actionError = nil
             await store.refresh()
+            if monthRecords != nil { await loadMonth(monthDate) }
             return nil
         } catch {
             // 写操作的失败必须让人看见，静默吞掉会变成「点了没反应」。
             let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
             actionError = message
             store.center.reportError(error, for: "yuexi")
+            return message
+        }
+    }
+
+    private func updateRecord(_ record: YuexiRecord, start: Date, end: Date?, note: String) async -> String? {
+        guard let cookie = await authorizedCookie() else {
+            actionError = credentialError
+            return credentialError
+        }
+        do {
+            try await YuexiClient(baseURL: baseURL, cookie: cookie).updateRecord(
+                id: record.id,
+                startDate: Self.dayString(start),
+                endDate: end.map(Self.dayString),
+                note: note
+            )
+            selectedRecord = nil
+            await store.refresh()
+            if monthRecords != nil { await loadMonth(monthDate) }
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            actionError = message
+            return message
+        }
+    }
+
+    private func deleteRecord(_ record: YuexiRecord) async -> String? {
+        guard let cookie = await authorizedCookie() else {
+            actionError = credentialError
+            return credentialError
+        }
+        do {
+            try await YuexiClient(baseURL: baseURL, cookie: cookie).deleteRecord(id: record.id)
+            selectedRecord = nil
+            await store.refresh()
+            if monthRecords != nil { await loadMonth(monthDate) }
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            actionError = message
             return message
         }
     }
@@ -510,6 +650,710 @@ private struct YuexiRecordSheet: View {
     private func selectDefaultPerson() {
         if personID == nil {
             personID = persons.first?.id
+        }
+    }
+}
+
+// MARK: - 每日记录
+
+private struct YuexiDailyLogView: View {
+
+    let baseURL: URL
+    let center: IntegrationCenter
+    let persons: [YuexiPerson]
+
+    @State private var personID: Int64
+    @State private var logs: [YuexiDailyLog] = []
+    @State private var isLoading = false
+    @State private var error: String?
+    @State private var editor: EditorTarget?
+
+    private struct EditorTarget: Identifiable {
+        let id = UUID()
+        var date: Date
+        var log: YuexiDailyLog?
+    }
+
+    init(baseURL: URL, center: IntegrationCenter, persons: [YuexiPerson]) {
+        self.baseURL = baseURL
+        self.center = center
+        self.persons = persons
+        _personID = State(initialValue: persons.first?.id ?? 0)
+    }
+
+    var body: some View {
+        List {
+            if persons.isEmpty {
+                Section {
+                    Text("还没有记录人，请先在月汐里添加。")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section {
+                    Picker("记录人", selection: $personID) {
+                        ForEach(persons) { person in
+                            Text(person.name).tag(person.id)
+                        }
+                    }
+                    .onChange(of: personID) { _, _ in
+                        Task { await load() }
+                    }
+                }
+            }
+
+            if let error {
+                Section {
+                    Text(error).zmFont(.caption).foregroundStyle(.red)
+                }
+            }
+
+            if personID != 0 {
+                Section {
+                    if logs.isEmpty && !isLoading {
+                        Text("还没有每日记录。")
+                            .zmFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(logs) { log in
+                        Button {
+                            editor = EditorTarget(date: Self.parse(log.date) ?? .now, log: log)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(log.date)
+                                        .zmFont(.subheadline, monospacedDigit: true)
+                                    Spacer()
+                                    if let flow = log.flowLevel, flow > 0 {
+                                        CapsuleTag(text: flowTitle(flow), tint: .pink)
+                                    }
+                                }
+                                let details = [log.symptoms, log.note]
+                                    .filter { !$0.isEmpty }
+                                    .joined(separator: " · ")
+                                if !details.isEmpty {
+                                    Text(details)
+                                        .zmFont(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                                if log.weight != nil || log.temperature != nil {
+                                    Text(
+                                        [
+                                            log.weight.map { String(format: "%.1f kg", $0) },
+                                            log.temperature.map { String(format: "%.1f °C", $0) }
+                                        ].compactMap { $0 }.joined(separator: " · ")
+                                    )
+                                    .zmFont(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } header: {
+                    Text("最近记录")
+                }
+            }
+        }
+        .navigationTitle("每日记录")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .overlay {
+            if isLoading && logs.isEmpty {
+                ProgressView()
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    editor = EditorTarget(date: .now, log: nil)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("记一天")
+                .disabled(personID == 0)
+            }
+        }
+        .task { await load() }
+        .refreshable { await load() }
+        .sheet(item: $editor) { target in
+            YuexiDailyLogEditorSheet(
+                personID: personID,
+                date: target.date,
+                existing: target.log,
+                baseURL: baseURL,
+                center: center
+            ) {
+                await load()
+            }
+        }
+    }
+
+    private func load() async {
+        guard personID != 0 else {
+            logs = []
+            return
+        }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            guard let cookie = await cookie() else {
+                error = "月汐登录已失效，请到设置里重新验证。"
+                return
+            }
+            logs = try await YuexiClient(baseURL: baseURL, cookie: cookie)
+                .dailyLogs(personID: personID)
+                .sorted { $0.date > $1.date }
+            error = nil
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func cookie() async -> String? {
+        if let cookie = center.credential(for: "yuexi")?.cookieHeader { return cookie }
+        await center.reauthenticateIfPossible(serviceID: "yuexi", baseURL: baseURL)
+        return center.credential(for: "yuexi")?.cookieHeader
+    }
+
+    private func flowTitle(_ level: Int) -> String {
+        switch level {
+        case 1: "少"
+        case 2: "中"
+        case 3: "多"
+        default: "记录"
+        }
+    }
+
+    private static func parse(_ raw: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.date(from: raw)
+    }
+}
+
+private struct YuexiDailyLogEditorSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let personID: Int64
+    let baseURL: URL
+    let center: IntegrationCenter
+    let onSaved: () async -> Void
+    let existing: YuexiDailyLog?
+
+    @State private var date: Date
+    @State private var flowLevel: Int
+    @State private var symptoms: String
+    @State private var note: String
+    @State private var weightText: String
+    @State private var temperatureText: String
+    @State private var isSaving = false
+    @State private var error: String?
+
+    init(
+        personID: Int64,
+        date: Date,
+        existing: YuexiDailyLog?,
+        baseURL: URL,
+        center: IntegrationCenter,
+        onSaved: @escaping () async -> Void
+    ) {
+        self.personID = personID
+        self.baseURL = baseURL
+        self.center = center
+        self.onSaved = onSaved
+        self.existing = existing
+        _date = State(initialValue: date)
+        _flowLevel = State(initialValue: existing?.flowLevel ?? 0)
+        _symptoms = State(initialValue: existing?.symptoms ?? "")
+        _note = State(initialValue: existing?.note ?? "")
+        _weightText = State(initialValue: existing?.weight.map { String(format: "%.1f", $0) } ?? "")
+        _temperatureText = State(initialValue: existing?.temperature.map { String(format: "%.1f", $0) } ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    DatePicker("日期", selection: $date, displayedComponents: .date)
+                        .disabled(existing != nil)
+                    Picker("流量", selection: $flowLevel) {
+                        Text("未记录").tag(0)
+                        Text("少").tag(1)
+                        Text("中").tag(2)
+                        Text("多").tag(3)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section("症状与备注") {
+                    TextField("症状（可留空）", text: $symptoms, axis: .vertical)
+                        .lineLimit(1...3)
+                    TextField("备注（可留空）", text: $note, axis: .vertical)
+                        .lineLimit(1...3)
+                }
+
+                Section("体重与体温") {
+                    TextField("体重 kg（可留空）", text: $weightText)
+                        #if os(iOS)
+                        .keyboardType(.decimalPad)
+                        #endif
+                    TextField("体温 °C（可留空）", text: $temperatureText)
+                        #if os(iOS)
+                        .keyboardType(.decimalPad)
+                        #endif
+                }
+
+                if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle(existing == nil ? "记一天" : "编辑每日记录")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    if existing != nil {
+                        Button(role: .destructive) {
+                            Task { await delete() }
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .disabled(isSaving)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中…" : "保存") {
+                        Task { await save() }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+        }
+    }
+
+    private func save() async {
+        guard !isSaving else { return }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+        do {
+            guard let cookie = await cookie() else {
+                error = "月汐登录已失效，请重新验证。"
+                return
+            }
+            try await YuexiClient(baseURL: baseURL, cookie: cookie).saveDailyLog(
+                personID: personID,
+                date: Self.dayString(date),
+                flowLevel: flowLevel == 0 ? nil : flowLevel,
+                symptoms: symptoms.trimmingCharacters(in: .whitespacesAndNewlines),
+                note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+                weight: Double(weightText.replacingOccurrences(of: ",", with: ".")),
+                temperature: Double(temperatureText.replacingOccurrences(of: ",", with: "."))
+            )
+            await onSaved()
+            dismiss()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func delete() async {
+        guard !isSaving else { return }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+        do {
+            guard let cookie = await cookie() else {
+                error = "月汐登录已失效，请重新验证。"
+                return
+            }
+            try await YuexiClient(baseURL: baseURL, cookie: cookie).deleteDailyLog(
+                personID: personID,
+                date: Self.dayString(date)
+            )
+            await onSaved()
+            dismiss()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func cookie() async -> String? {
+        if let cookie = center.credential(for: "yuexi")?.cookieHeader { return cookie }
+        await center.reauthenticateIfPossible(serviceID: "yuexi", baseURL: baseURL)
+        return center.credential(for: "yuexi")?.cookieHeader
+    }
+
+    private static func dayString(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+}
+
+// MARK: - 编辑经期记录
+
+private struct YuexiRecordEditorSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let record: YuexiRecord
+    let onSave: (Date, Date?, String) async -> String?
+    let onDelete: () async -> String?
+
+    @State private var start: Date
+    @State private var hasEnd: Bool
+    @State private var end: Date
+    @State private var note: String
+    @State private var isSaving = false
+    @State private var error: String?
+    @State private var confirmDelete = false
+
+    init(
+        record: YuexiRecord,
+        onSave: @escaping (Date, Date?, String) async -> String?,
+        onDelete: @escaping () async -> String?
+    ) {
+        self.record = record
+        self.onSave = onSave
+        self.onDelete = onDelete
+        let startDate = Self.parse(record.startDate) ?? .now
+        let endDate = record.endDate.flatMap(Self.parse)
+        _start = State(initialValue: startDate)
+        _hasEnd = State(initialValue: endDate != nil)
+        _end = State(initialValue: endDate ?? startDate)
+        _note = State(initialValue: record.note)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    DatePicker("开始", selection: $start, displayedComponents: .date)
+                    Toggle("已经结束", isOn: $hasEnd)
+                    if hasEnd {
+                        DatePicker("结束", selection: $end, in: start..., displayedComponents: .date)
+                    }
+                }
+                Section("备注") {
+                    TextField("备注（可留空）", text: $note, axis: .vertical)
+                        .lineLimit(2...5)
+                }
+                if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("编辑记录")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .destructiveAction) {
+                    Button(role: .destructive) {
+                        confirmDelete = true
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中…" : "保存") {
+                        Task { await save() }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+            .confirmationDialog("删除这条经期记录？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("删除", role: .destructive) {
+                    Task { await delete() }
+                }
+                Button("取消", role: .cancel) {}
+            }
+        }
+    }
+
+    private func save() async {
+        guard !isSaving else { return }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+        let message = await onSave(
+            start,
+            hasEnd ? max(end, start) : nil,
+            note.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        if let message {
+            error = message
+        } else {
+            dismiss()
+        }
+    }
+
+    private func delete() async {
+        guard !isSaving else { return }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+        if let message = await onDelete() {
+            error = message
+        } else {
+            dismiss()
+        }
+    }
+
+    private static func parse(_ raw: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.date(from: raw)
+    }
+}
+
+// MARK: - 记录人管理
+
+private struct YuexiPersonManagerView: View {
+
+    let baseURL: URL
+    let center: IntegrationCenter
+    let onChange: () -> Void
+
+    @State private var persons: [YuexiPerson]
+    @State private var editor: EditorTarget?
+    @State private var pendingDelete: YuexiPerson?
+    @State private var error: String?
+
+    private struct EditorTarget: Identifiable {
+        let id = UUID()
+        var person: YuexiPerson?
+    }
+
+    init(baseURL: URL, center: IntegrationCenter, persons: [YuexiPerson], onChange: @escaping () -> Void) {
+        self.baseURL = baseURL
+        self.center = center
+        self.onChange = onChange
+        _persons = State(initialValue: persons)
+    }
+
+    var body: some View {
+        List {
+            if let error {
+                Section {
+                    Text(error).zmFont(.caption).foregroundStyle(.red)
+                }
+            }
+            Section {
+                ForEach(persons) { person in
+                    Button {
+                        editor = EditorTarget(person: person)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(person.name).zmFont(.subheadline)
+                                Text("周期 \(person.cycleLength ?? 28) 天 · 经期 \(person.periodLength ?? 5) 天")
+                                    .zmFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .zmFont(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            pendingDelete = person
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
+                }
+            } footer: {
+                Text("点一行编辑；删除记录人会连带删除其经期记录。")
+            }
+        }
+        .navigationTitle("记录人")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    editor = EditorTarget(person: nil)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("添加记录人")
+            }
+        }
+        .sheet(item: $editor) { target in
+            YuexiPersonEditorSheet(person: target.person) { name, cycle, period in
+                await save(target.person, name: name, cycle: cycle, period: period)
+            }
+        }
+        .confirmationDialog(
+            "删除记录人",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            presenting: pendingDelete
+        ) { person in
+            Button("删除", role: .destructive) {
+                Task { await delete(person) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { person in
+            Text("「\(person.name)」名下的经期记录会一起删除，且不可恢复。")
+        }
+    }
+
+    private func cookie() async -> String? {
+        if let cookie = center.credential(for: "yuexi")?.cookieHeader { return cookie }
+        await center.reauthenticateIfPossible(serviceID: "yuexi", baseURL: baseURL)
+        return center.credential(for: "yuexi")?.cookieHeader
+    }
+
+    private func client() async -> YuexiClient? {
+        guard let cookie = await cookie() else { return nil }
+        return YuexiClient(baseURL: baseURL, cookie: cookie)
+    }
+
+    private func save(
+        _ person: YuexiPerson?,
+        name: String,
+        cycle: Int,
+        period: Int
+    ) async -> String? {
+        guard let client = await client() else {
+            error = "月汐登录已失效，请重新验证。"
+            return error
+        }
+        do {
+            if let person {
+                try await client.updatePerson(id: person.id, name: name, cycleLength: cycle, periodLength: period)
+                if let index = persons.firstIndex(where: { $0.id == person.id }) {
+                    persons[index].name = name
+                    persons[index].cycleLength = cycle
+                    persons[index].periodLength = period
+                }
+            } else {
+                let created = try await client.createPerson(name: name, cycleLength: cycle, periodLength: period)
+                persons.append(created)
+            }
+            onChange()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            self.error = message
+            return message
+        }
+    }
+
+    private func delete(_ person: YuexiPerson) async {
+        guard let client = await client() else {
+            error = "月汐登录已失效，请重新验证。"
+            return
+        }
+        do {
+            try await client.deletePerson(id: person.id)
+            persons.removeAll { $0.id == person.id }
+            onChange()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+private struct YuexiPersonEditorSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let person: YuexiPerson?
+    let onSave: (String, Int, Int) async -> String?
+
+    @State private var name: String
+    @State private var cycle: Int
+    @State private var period: Int
+    @State private var isSaving = false
+    @State private var error: String?
+
+    init(person: YuexiPerson?, onSave: @escaping (String, Int, Int) async -> String?) {
+        self.person = person
+        self.onSave = onSave
+        _name = State(initialValue: person?.name ?? "")
+        _cycle = State(initialValue: person?.cycleLength ?? 28)
+        _period = State(initialValue: person?.periodLength ?? 5)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("姓名", text: $name)
+                        .zmPlainTextInput()
+                    Stepper("周期 \(cycle) 天", value: $cycle, in: 15...60)
+                    Stepper("经期 \(period) 天", value: $period, in: 1...15)
+                }
+                if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle(person == nil ? "添加记录人" : "编辑记录人")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中…" : "保存") {
+                        Task { await save() }
+                    }
+                    .disabled(isSaving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func save() async {
+        guard !isSaving else { return }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+        let message = await onSave(
+            name.trimmingCharacters(in: .whitespacesAndNewlines),
+            cycle,
+            period
+        )
+        if let message {
+            error = message
+        } else {
+            dismiss()
         }
     }
 }

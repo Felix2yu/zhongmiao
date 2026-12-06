@@ -107,6 +107,40 @@ final class QingyeModel {
         await center.cache.save(value, serviceID: "qingye")
     }
 
+    /// 编辑植物。返回错误文案；nil 表示已保存。
+    func updatePlant(_ plant: QingyePlant, draft: QingyePlantDraft) async -> String? {
+        guard !busyPlantIDs.contains(plant.id) else { return "正在提交，请稍候" }
+        busyPlantIDs.insert(plant.id)
+        defer { busyPlantIDs.remove(plant.id) }
+        do {
+            _ = try await client.updatePlant(id: plant.id, draft: draft)
+            if let photo = draft.photoData {
+                _ = try await client.uploadPlantPhoto(id: plant.id, imageData: photo)
+            }
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "qingye")
+            return message
+        }
+    }
+
+    func deletePlant(_ plant: QingyePlant) async -> String? {
+        guard !busyPlantIDs.contains(plant.id) else { return "正在提交，请稍候" }
+        busyPlantIDs.insert(plant.id)
+        defer { busyPlantIDs.remove(plant.id) }
+        do {
+            try await client.deletePlant(id: plant.id)
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "qingye")
+            return message
+        }
+    }
+
     func complete(_ task: QingyeTask, note: String) async {
         guard !busyTaskIDs.contains(task.id) else { return }
         busyTaskIDs.insert(task.id)

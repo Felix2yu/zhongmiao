@@ -98,6 +98,45 @@ final class QbhiveModel {
         busyHashes.remove(torrent.hash)
     }
 
+    /// 单任务上传限速，`kb` 为 0 表示不限速。
+    func setUploadLimit(_ kb: Int, on torrent: QbhiveTorrent) async {
+        guard !busyHashes.contains(torrent.hash) else { return }
+        busyHashes.insert(torrent.hash)
+        do {
+            try await client.setUploadLimit(hash: torrent.hash, kb: kb)
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "qbhive")
+        }
+        busyHashes.remove(torrent.hash)
+    }
+
+    /// 添加下载。返回错误文案；nil 表示已提交并刷新。
+    func addTorrent(
+        urls: String,
+        savePath: String,
+        category: String,
+        tags: String,
+        stopped: Bool
+    ) async -> String? {
+        do {
+            try await client.addTorrent(
+                urls: urls,
+                savePath: savePath,
+                category: category,
+                tags: tags,
+                stopped: stopped
+            )
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            self.error = message
+            center.reportError(error, for: "qbhive")
+            return message
+        }
+    }
+
     var torrents: [QbhiveTorrent] {
         let all = snapshot?.torrents ?? []
         switch filter {

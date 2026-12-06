@@ -117,4 +117,21 @@ enum ShenshiDate {
         guard let raw, !raw.isEmpty else { return nil }
         return fractional.date(from: raw) ?? plain.date(from: raw)
     }
+
+    static func dayString(from date: Date) -> String {
+        dayFormatter.string(from: date)
+    }
+
+    static func day(from raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        return dayFormatter.date(from: raw)
+    }
+
+    nonisolated(unsafe) private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
 }

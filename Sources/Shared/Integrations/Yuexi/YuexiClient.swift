@@ -54,51 +54,135 @@ struct YuexiClient: Sendable {
         }
     }
 
-    /// 记一次经期。服务端是表单端点（application/x-www-form-urlencoded），
-    /// 成功后 303 重定向回页面。
+    /// 记一次经期。走 JSON 写接口，不再依赖表单 + 303。
     func createRecord(
         personID: Int64,
         startDate: String,
         endDate: String?,
         note: String
-    ) async throws {
-        var fields: [(String, String)] = [
-            ("person_id", String(personID)),
-            ("start_date", startDate),
-            ("note", note)
+    ) async throws -> YuexiRecord {
+        var body: [String: Any] = [
+            "person_id": personID,
+            "start_date": startDate,
+            "note": note
         ]
-        if let endDate, !endDate.isEmpty {
-            fields.append(("end_date", endDate))
+        body["end_date"] = endDate ?? ""
+        let data = try await http.data(
+            "/api/records",
+            method: "POST",
+            body: try JSONSerialization.data(withJSONObject: body)
+        )
+        do {
+            return try JSONDecoder().decode(YuexiRecord.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("月汐新增记录：\(error.localizedDescription)")
         }
-        try await http.send(
-            "/record/create",
-            method: "POST",
-            body: Data(Self.form(fields).utf8),
-            contentType: "application/x-www-form-urlencoded"
-        )
     }
 
-    /// 添加记录人（谁在记）。也是表单端点。
-    func createPerson(name: String, cycleLength: Int, periodLength: Int) async throws {
-        let fields: [(String, String)] = [
-            ("name", name),
-            ("cycle_length", String(cycleLength)),
-            ("period_length", String(periodLength))
+    func updateRecord(id: Int64, startDate: String, endDate: String?, note: String) async throws {
+        let body: [String: Any] = [
+            "start_date": startDate,
+            "end_date": endDate ?? "",
+            "note": note
         ]
         try await http.send(
-            "/person/create",
-            method: "POST",
-            body: Data(Self.form(fields).utf8),
-            contentType: "application/x-www-form-urlencoded"
+            "/api/records/\(id)",
+            method: "PUT",
+            body: try JSONSerialization.data(withJSONObject: body)
         )
     }
 
-    private static func form(_ fields: [(String, String)]) -> String {
-        fields
-            .map { name, value in
-                let encoded = value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value
-                return "\(name)=\(encoded)"
-            }
-            .joined(separator: "&")
+    func deleteRecord(id: Int64) async throws {
+        try await http.send("/api/records/\(id)", method: "DELETE")
     }
+
+    /// 添加记录人（谁在记）。JSON 写接口。
+    func createPerson(name: String, cycleLength: Int, periodLength: Int) async throws -> YuexiPerson {
+        let body: [String: Any] = [
+            "name": name,
+            "cycle_length": cycleLength,
+            "period_length": periodLength
+        ]
+        let data = try await http.data(
+            "/api/persons",
+            method: "POST",
+            body: try JSONSerialization.data(withJSONObject: body)
+        )
+        do {
+            return try JSONDecoder().decode(YuexiPerson.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("月汐新增记录人：\(error.localizedDescription)")
+        }
+    }
+
+    func updatePerson(id: Int64, name: String, cycleLength: Int, periodLength: Int) async throws {
+        let body: [String: Any] = [
+            "name": name,
+            "cycle_length": cycleLength,
+            "period_length": periodLength
+        ]
+        try await http.send(
+            "/api/persons/\(id)",
+            method: "PUT",
+            body: try JSONSerialization.data(withJSONObject: body)
+        )
+    }
+
+    func deletePerson(id: Int64) async throws {
+        try await http.send("/api/persons/\(id)", method: "DELETE")
+    }
+
+    // MARK: - 每日记录
+
+    func dailyLogs(personID: Int64) async throws -> [YuexiDailyLog] {
+        let data = try await http.data(
+            "/api/daily",
+            query: [URLQueryItem(name: "person_id", value: String(personID))]
+        )
+        let text = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if text == "null" { return [] }
+        do {
+            return try JSONDecoder().decode([YuexiDailyLog].self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("月汐每日记录：\(error.localizedDescription)")
+        }
+    }
+
+    func saveDailyLog(
+        personID: Int64,
+        date: String,
+        flowLevel: Int?,
+        symptoms: String,
+        note: String,
+        weight: Double?,
+        temperature: Double?
+    ) async throws {
+        var body: [String: Any] = [
+            "date": date,
+            "symptoms": symptoms,
+            "note": note
+        ]
+        body["flow_level"] = flowLevel ?? NSNull()
+        body["weight"] = weight ?? NSNull()
+        body["temperature"] = temperature ?? NSNull()
+        try await http.send(
+            "/api/daily",
+            query: [URLQueryItem(name: "person_id", value: String(personID))],
+            method: "POST",
+            body: try JSONSerialization.data(withJSONObject: body)
+        )
+    }
+
+    func deleteDailyLog(personID: Int64, date: String) async throws {
+        try await http.send(
+            "/api/daily",
+            query: [
+                URLQueryItem(name: "person_id", value: String(personID)),
+                URLQueryItem(name: "date", value: date)
+            ],
+            method: "DELETE"
+        )
+    }
+
 }

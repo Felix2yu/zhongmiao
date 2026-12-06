@@ -63,6 +63,38 @@ struct ChaxinClient: Sendable {
         try await http.send("/monitor/run", method: "POST", timeout: 200)
     }
 
+    /// 开关单个仓库的监控。
+    func setMonitored(id: Int64, monitored: Bool) async throws {
+        let body = try JSONEncoder().encode(["monitored": monitored])
+        try await http.send("/repos/\(id)", method: "PATCH", body: body, timeout: 30)
+    }
+
+    /// 删除仓库。有 GitHub Token 时后端会先在 GitHub 取消 star，失败会报 502。
+    func deleteRepo(id: Int64) async throws {
+        try await http.send("/repos/\(id)", method: "DELETE", timeout: 30)
+    }
+
+    /// 安全设置：只返回 Token 是否已配置与末四位，不回显原文。
+    func publicSettings() async throws -> ChaxinPublicSettings {
+        let data = try await http.data("/settings/public")
+        do {
+            return try JSONDecoder().decode(ChaxinPublicSettings.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("察新设置：\(error.localizedDescription)")
+        }
+    }
+
+    /// 只更新 GitHub Token。空字符串表示清除。
+    func setGitHubToken(_ token: String) async throws -> ChaxinTokenResult {
+        let body = try JSONEncoder().encode(["github_token": token])
+        let data = try await http.data("/settings/github-token", method: "PUT", body: body, timeout: 30)
+        do {
+            return try JSONDecoder().decode(ChaxinTokenResult.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("察新保存 Token：\(error.localizedDescription)")
+        }
+    }
+
     /// 重发一条发送失败的通知。
     func retryNotification(id: Int64) async throws {
         try await http.send("/notifications/\(id)/retry", method: "POST", timeout: 60)

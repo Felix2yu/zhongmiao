@@ -16,17 +16,17 @@
 
 | 应用 | id | 优先级 | 鉴权 | 原生可读 | 原生可写 | 提醒 |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
-| 货殖 | `huozhi` | P0 | 账号密码 → JWT | 资产、信用卡账单、分类、书籍、近期流水 | 支出、收入、转账、信用卡还款 | 关 |
-| 牵丝 | `qiansi` | P0 | 可选 Bearer | 联系人、纪念日、提醒、约会、统计 | 新建纪念日/约会、编辑纪念日、归档、完成提醒 | 开（09:00） |
-| 青野集 | `qingye` | P0 | 无 | 房间、植物、养护任务、养护记录、养护指南 | 完成/推迟任务、记浇水施肥、新建植物 | 开（08:00） |
-| 幕间 | `mujian` | P1 | 可选 Bearer | 未来演出、全部记录与搜索、详情、看板与分布 | 录入演出、标记已观看 | 沿用 `ShowScheduler` |
-| 吾身 | `diarum` | P1 | 账号密码 → JWT | 按日期读日记、最近日记、搜索、连续天数 | 写/改当天正文 | 开（21:00） |
-| 慎始 | `shenshi` | P1 | 可选 Bearer | 今日/逾期任务、习惯、到期提醒、统计 | 完成任务、习惯打卡 | 开（09:00） |
-| 蜂巢 | `qbhive` | P1 | 可选 Bearer | 统计、种子列表、RSS 状态 | 暂停/继续、校验、限速 | 关 |
-| ntfy | `ntfy` | P1 | 可选 Bearer | 主题、时间线、搜索 | 标记已读、删除消息 | 关 |
-| 月汐 | `yuexi` | P1 | 账号密码 → 会话 | 周期倒计时、异常、通知状态、记录历史 | 新增记录人、记一次经期 | 开（09:00，脱敏） |
-| 拾帧集 | `bili-history` | P2 | 无 | 今日观看、历史、月度统计、热力图 | 搜索标题/UP 主、按主分类筛选 | 关 |
-| 察新 | `chaxin` | P2 | 无 | 仓库、Release、未读计数 | 添加监控仓库、立即检查、重发失败通知 | 关 |
+| 货殖 | `huozhi` | P0 | 账号密码 → JWT | 资产、信用卡账单、预算、分类、书籍、近期流水 | 支出、收入、转账、信用卡还款、新建账本 | 关 |
+| 牵丝 | `qiansi` | P0 | 可选 Bearer | 联系人、纪念日、提醒、约会、统计 | 新建纪念日/约会、编辑纪念日、编辑联系人、归档、完成提醒 | 开（09:00） |
+| 青野集 | `qingye` | P0 | 无 | 房间、植物、养护任务、养护记录、养护指南、养护照片 | 完成/推迟任务、记浇水施肥、新建/编辑/删除植物、房间增删改、植物头像与养护照片上传 | 开（08:00） |
+| 幕间 | `mujian` | P1 | 可选 Bearer | 未来演出、全部记录与搜索、详情、看板与分布、照片、剧种/演员/场馆 | 录入演出、编辑演出与评分、标记已观看、票根/现场照、剧种/演员/场馆增删改 | 沿用 `ShowScheduler` |
+| 吾身 | `diarum` | P1 | 账号密码 → JWT | 按日期读日记、最近日记、搜索、连续天数、媒体库 | 写/改当天正文、心情/场景/标签、插入照片、AI 润色 | 开（21:00） |
+| 慎始 | `shenshi` | P1 | 可选 Bearer | 今日/逾期任务、习惯、到期提醒、统计 | 完成任务、习惯打卡、新建/编辑/删除任务 | 开（09:00） |
+| 蜂巢 | `qbhive` | P1 | 可选 Bearer | 统计、种子列表、RSS 状态 | 添加下载（magnet/URL）、暂停/继续、校验、单任务上传限速 | 关 |
+| ntfy | `ntfy` | P1 | 可选 Bearer | 主题、时间线、搜索 | 标记已读、删除消息、发布消息 | 关 |
+| 月汐 | `yuexi` | P1 | 账号密码 → 会话 | 周期倒计时、异常、通知状态、跨月记录历史、每日记录 | 记录人/经期记录增删改、日记录入 | 开（09:00，脱敏） |
+| 拾帧集 | `bili-history` | P2 | 无 | 今日观看、历史、月度统计、热力图 | 搜索/筛选、视频详情、编辑备注、删除观看记录（按 bvid 软删） | 关 |
+| 察新 | `chaxin` | P2 | 无 | 仓库、Release、未读计数 | 添加/删除仓库、暂停/恢复监控、GitHub Token、立即检查、重发失败通知 | 关 |
 | 流霞 | `liuxia` | P2 | 无 | 今日/明日朝霞晚霞、排行 | — | 关 |
 | whoami | `whoami` | 网页 | 无 | — | — | — |
 | 图切 | `tuqie` | 网页 | 可选 Basic | — | — | — |
@@ -262,7 +262,7 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 - `HuozhiDraft` 状态机在 Core，可单测：`draft → submitting → confirmed | unknown`。
 - 金额 UI 用 `Decimal`，只在 JSON 边界转 `Double`；`book_id` 必须是具体书籍，不能用 0。
 - API Key 只能读公开账单，原生记账必须走账号密码登录；信用卡余额符号相反（转入即减债）。
-- 网页版仍负责：预算、分期、借贷、报销、导入导出、对账、账户与分类管理。
+- 网页版仍负责：分期、借贷、报销、导入导出、对账、账户与分类管理。
 
 ### 牵丝（P0）
 
@@ -294,10 +294,10 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 
 | 应用 | 读 | 写 |
 | :-- | :-- | :-- |
-| 幕间 | `/api/records`（分页 + `q` 过滤）、`/records/search`、`/records/{id}`、`/dashboard` | `POST /records` 录入；`PUT /records/{id}` 改观看态 |
+| 幕间 | `/api/records`（分页 + `q` 过滤）、`/records/search`、`/records/{id}`、`/dashboard` | `POST /records` 录入；`PUT /records/{id}` 编辑与改观看态 |
 | 吾身 | `/diaries/by-date/{date}`、`/diaries/recent`、`/diaries/search?q=`、`/diaries/stats?tz=` | `POST /diaries {date, content}` 写正文 |
 | 慎始 | `/api/tasks?smart=`、`/habits`、`/reminders/due`、`/stats` | `POST /api/tasks/{id}/done {completed}`（幂等，不用 `/toggle`）、习惯打卡 |
-| 蜂巢 | `/api/torrents/stats`、`/api/torrents`、`/api/rss/status` | `perform(action:hash:)`：暂停/继续/校验/限速 |
+| 蜂巢 | `/api/torrents/stats`、`/api/torrents`、`/api/rss/status` | `perform(action:hash:)`：暂停/继续/校验；`setUploadLimit`：单任务上传限速 |
 | ntfy | `/v1/topics`、`/{topic}/json?poll=1&since=7d`、`/v1/search` | `GET /{topic}/{ids}/read`（≤50/批，非法 id 先剔除）、删除消息 |
 | 月汐 | `/api/notification/status`、`/api/anomaly` | —（只给倒计时，详情留网页版） |
 | 拾帧集 | `view_at` 用 epoch 秒；`/api/history/all`、`/api/history/search`、`/api/viewing/monthly-stats`、`/api/daily/daily-count` | — |
@@ -324,13 +324,54 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
   `date` 生效：只发 `{"watched":true}` 会把剧目名、座位、分类、备注全部写成零值（本地实例实测复现）。
   所以「标记已观看」走**读—改—写**：先取该记录的原始 JSON，只替换 `watched`，再整份回写，
   未识别的字段也原样带回去，避免服务端将来加字段后被抹掉。
-- **吾身只覆盖正文**。`POST /api/v1/diaries` 是 upsert，未显式传入的 `mood` / `scenarios` / `tags`
-  保持原值（nil 切片表示「不改」）。因此原生保存只发 `date` + `content`，不会动情绪与标签；
-  保存前用 `updated` 与基线比对，发现别处改过就先弹「覆盖 / 载入服务器版本」，不静默覆盖。
+- **吾身覆盖正文与元数据**。`POST /api/v1/diaries` 是 upsert，未显式传入的 `mood` /
+  `scenarios` / `tags` 保持原值（nil 切片表示「不改」）。原生保存现在会带上表单里的
+  完整元数据，所以「清空标签/场景」能同步生效；保存前仍用 `updated` 与基线比对，
+  发现别处改过就先弹「覆盖 / 载入服务器版本」，不静默覆盖。
 - **牵丝的 PUT 也是全量覆盖**。`PUT /api/v1/anniversaries/{id}` 走的是 `UPDATE ... SET` 全列更新，
   不带的列会被写成零值（只发 `{"title":...}` 会 400 拒绝，因为 title 与 date 必填；
   带上 title+date 但漏掉其他列则其余列被清空）。所以编辑时按**原始记录回写**：
   客户端要求传入原对象，未改动的字段按原值一起带上。
+
+### 第二批新增的写入口
+
+- **青野照片**：`POST /api/diaries` 是 multipart，字段 `plantId` + 单张 `image` + `caption/takenAt`。
+  客户端先把所选照片统一转成 JPEG（`ImageTranscoder`），避免 HEIC 原样上传后网页端不显示。
+  删除日记是硬删记录，磁盘图片不清理。
+- **房间**：只做「新建 + 删除」。列表接口不返回 `isOutdoor`，而 `PUT /rooms/{id}` 又是整行覆盖，
+  拿不到原值的重命名会把室外房间写成室内，所以重命名仍留网页版。
+- **幕间照片**：两步——先 `POST /api/upload`（multipart 字段 `file`）拿 `key`，再
+  `POST /records/{id}/photos {"key": …}` 关联；删除只解关联，不删存储文件。
+  剧种/演员只做新建与删除；改名仍是整行覆盖，留网页版。
+- **吾身媒体**：`POST /media`（multipart 字段 `file`）上传后，把
+  `<img src="/api/v1/files/media/{id}/{file}">` 追加进正文并立即保存——服务端靠解析正文重建
+  `diary_images`，不写标签就不会建立关联。图片读取走带 Bearer 的 `/files/media/...`，
+  不把令牌拼进图片 URL。
+- **拾帧删除**：`POST /api/delete/history` 是空实现；真正可用的是
+  `DELETE /api/delete/batch-delete`，按 `bvid` 软删除且**没有恢复接口**。原生只允许单条删除并二次确认。
+- **察新删除**：`DELETE /api/repos/{id}` 在配置了 GitHub Token 时会先在 GitHub 取消 star，
+  失败返回 502；`PATCH` 只认 `monitored / ignore_pattern / track_tags`。Token 设置仍留网页版。
+- **月汐每日记录**：`/api/daily` 是 JSON（GET/POST/DELETE），`person_id` 在查询串，
+  流量等级 1=少 / 2=中 / 3=多。写入仍是会话 Cookie，沿用运行时凭据 + 静默重登。
+
+### 第三批：配套的后端增补
+
+第三批的几项能力在客户端侧做不到，给对应 Go 服务补了**加法式**接口，不改既有契约：
+
+- **蜂巢**：`POST /api/torrents/add` 接收 `{urls, save_path, category, tags, stopped}`，
+  走 qBittorrent 的 `urls` 表单字段；只接受 magnet / http(s)，多行可一次提交多个。
+- **月汐**：新增 JSON 写接口 `POST /api/persons`、`PUT|DELETE /api/persons/{id}`、
+  `POST /api/records`、`PUT|DELETE /api/records/{id}`，全部校验对象属于当前会话用户。
+  网页端也全部切到这套 JSON 接口，旧的 `/record/*`、`/person/*` 表单 POST handler 与路由已删除，
+  只保留 `GET /person/edit` 编辑页。
+- **拾帧集**：补上前端一直在调、后端却缺失的 `GET /api/history/remarks` 与
+  `POST /api/history/update-remark`；备注按 `bvid + view_at` 定位，跨年度表汇总，上限 2000 字。
+- **幕间**：新增 `POST /api/venues`、`PUT|DELETE /api/venues/{id}`。场馆改名会在同一事务里
+  改写 `records.address`，否则下一次 rescan 会把旧场馆重新建出来；有演出引用时禁止删除。
+- **青野集**：房间列表补返 `isOutdoor`（原生改名才能保留室内/室外标记）；新增
+  `POST /api/plants/{id}/photo`（multipart 字段 `image`，≤8MB，jpg/png/webp）用于植物头像。
+- **察新**：新增 `GET /api/settings/public`（不回显 Token，只给 `github_token_set` 与末四位提示）
+  与 `PUT /api/settings/github-token`（只改 Token，读取完整设置后覆盖单字段）。
 
 ### 登录型应用的凭据：运行时优先，别只靠持久化
 
@@ -352,9 +393,9 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 - **空数组可能编码成 `null`**。Go 里 nil slice 直接 `json.Encode` 就是 `null`：
   月汐的 `/api/anomaly` 在没有异常时返回 `null`，客户端按数组解码必然报
   「未能读取数据，因为数据丢失」，整页一直显示「刷新失败」。客户端要认这个 `null`。
-- **写接口可能是表单端点，且成功后 303 重定向**。月汐的 `/record/create` 与 `/person/create`
-  收 `application/x-www-form-urlencoded`，成功回 303。`IntegrationHTTP` 因此提供
-  `allowsRedirect`：开启后 3xx 当成功而不是错误。
+- **写接口可能是表单端点，且成功后 303 重定向**。月汐的登录与导入仍是表单端点，
+  成功回 303。`IntegrationHTTP` 因此提供 `allowsRedirect`：开启后 3xx 当成功而不是错误。
+  经期与记录人的写入已统一为 JSON，不再走表单。
 
 ## 9. 设置与重授权
 
@@ -442,6 +483,17 @@ xcodebuild test -project Zhongmiao.xcodeproj -scheme ZhongmiaoUITests \
   公开部署前需单独修后端。
 - **ntfy 暴露面**：该 fork 的 `/v1/topics` 与 `/v1/search` 未做鉴权，建议在 Nginx 限制；
   原生不扩大暴露面。
-- **破坏性操作**：蜂巢删文件、图切导出、月汐记录编辑一律留在网页版。
+- **破坏性操作**：蜂巢删文件、图切导出、月汐记录编辑一律留在网页版；拾帧删记录与察新删仓库虽已原生，
+  但都要二次确认（前者软删不可恢复，后者可能顺带取消 GitHub star）。
+- **图片上传**：统一走 `ImageTranscoder` 转 JPEG；后端对单文件大小有上限（青野/幕间 8MB、吾身 50MB），
+  超限只报错不自动压缩。
+- **吾身媒体关联**：只认正文里的 `<img src="/api/v1/files/media/{id}/{file}">`；
+  手动改坏标签会导致图片从日记里消失（媒体本身仍在库中）。
+- **月汐写接口已收敛**：记录人/经期的增删改只有一套 JSON 接口，HTTP 与网页共用，
+  全部校验对象归属当前用户；旧表单 POST 端点已删除。
+- **蜂巢添加链接**：后端会校验只接受 magnet / http(s)，但 http(s) 由 qBittorrent 去抓取，
+  等于把 qB 当作请求发起方；自建单用户环境可接受，多租户部署前应加目标地址白名单。
+- **察新/拾帧无鉴权**：这两个服务本身没有登录。察新的 Token 现在只写不读，但
+  `PUT /api/settings/github-token` 任何能访问服务的人都能改；务必在 Nginx/内网层限制。
 - **大响应**：拾帧集报告、流霞 `/api/data`、察新通知正文都可能很大，首屏只取小分页。
 - **设置解码**：新增偏好一律独立存储并逐字段 `decodeIfPresent`；迁移必须先于首次保存。

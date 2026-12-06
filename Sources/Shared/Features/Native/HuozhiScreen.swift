@@ -13,6 +13,9 @@ struct HuozhiScreen: View {
     @State private var showCredential = false
     @State private var entry: EntryRequest?
     @State private var expandedTransactionID: Int?
+    @State private var showBookComposer = false
+    @State private var bookName = ""
+    @State private var actionError: String?
 
     private struct EntryRequest: Identifiable {
         let id = UUID()
@@ -51,6 +54,26 @@ struct HuozhiScreen: View {
                 }
             }
 
+            if let actionError {
+                Section {
+                    Text(actionError)
+                        .zmFont(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if store.books.isEmpty {
+                Section {
+                    Button {
+                        showBookComposer = true
+                    } label: {
+                        Label("新建账本", systemImage: "book.closed")
+                    }
+                } footer: {
+                    Text("原生记账需要一个账本。新建后会初始化系统分类，可以直接开始记账。")
+                }
+            }
+
             Section {
                 Button {
                     startEntry(.expense)
@@ -78,6 +101,16 @@ struct HuozhiScreen: View {
                     }
                 } header: {
                     Text("账本")
+                }
+            }
+
+            if !store.budgets.isEmpty {
+                Section {
+                    ForEach(store.budgets) { budget in
+                        budgetRow(budget)
+                    }
+                } header: {
+                    Text("预算")
                 }
             }
 
@@ -183,6 +216,17 @@ struct HuozhiScreen: View {
         }
         .sheet(isPresented: $showCredential) {
             CredentialSheet(definition: definition, service: service)
+        }
+        .alert("新建账本", isPresented: $showBookComposer) {
+            TextField("账本名称", text: $bookName)
+            Button("取消", role: .cancel) { bookName = "" }
+            Button("创建") {
+                let name = bookName
+                bookName = ""
+                Task { actionError = await store.createBook(name: name) }
+            }
+        } message: {
+            Text("新账本会初始化系统分类，创建后自动切换过去。")
         }
     }
 
@@ -300,6 +344,36 @@ struct HuozhiScreen: View {
             return
         }
         entry = EntryRequest(kind: kind, creditAccountID: creditAccountID)
+    }
+
+    private func budgetRow(_ budget: HuozhiBudget) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(store.budgetTitle(budget))
+                    .zmFont(.subheadline, weight: .medium)
+                Spacer()
+                Text(money(budget.amount))
+                    .zmFont(.subheadline, monospacedDigit: true)
+                    .foregroundStyle(.secondary)
+            }
+            ProgressView(value: budget.progress)
+                .tint(budget.isOverBudget == true ? .red : .accentColor)
+            HStack {
+                Text("已用 \(money(budget.usedAmount))")
+                Spacer()
+                if let remaining = budget.remaining {
+                    Text(remaining < 0 ? "超支 \(money(-remaining))" : "剩余 \(money(remaining))")
+                        .foregroundStyle(remaining < 0 ? .red : .secondary)
+                }
+                if let daily = budget.dailyBudget, daily > 0 {
+                    Text("日均 \(money(daily))")
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .zmFont(.caption2, monospacedDigit: true)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
     }
 
     private func creditSubtitle(_ card: HuozhiCreditCard) -> String {

@@ -81,6 +81,11 @@ struct QingyePlantDraft: Sendable {
     var location: String = ""
     var lightRequirement: String = ""
     var acquiredDate: String = ""
+    /// 编辑时原样带回，服务端整行覆盖会清空未传的图片与属性。
+    var photo: String = ""
+    var attributes: String = ""
+    /// 表单里新选的照片（JPEG）。保存后单独走上传接口。
+    var photoData: Data?
 }
 
 /// 养护指南：植物库匹配到的说明。匹配不到时 found 为 false。
@@ -91,6 +96,32 @@ struct QingyeCareGuide: Codable, Hashable, Sendable {
     var alias: String?
     var guide: String?
     var link: String?
+}
+
+/// 一条养护日记（照片 + 说明）。
+struct QingyeDiary: Codable, Hashable, Sendable, Identifiable {
+    var id: Int
+    var plantId: Int
+    var plant: QingyePlant?
+    /// 站内相对路径 `/uploads/...`。
+    var image: String
+    var caption: String?
+    var takenAt: Date?
+    var createdAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case id, plant, image, caption
+        case plantId = "plantId"
+        case takenAt = "takenAt"
+        case createdAt = "createdAt"
+    }
+}
+
+struct QingyeDiaryPage: Codable, Sendable {
+    var list: [QingyeDiary]
+    var total: Int?
+    var page: Int?
+    var pageSize: Int?
 }
 
 enum QingyeDate {

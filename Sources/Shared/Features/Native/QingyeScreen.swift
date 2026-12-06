@@ -1,5 +1,11 @@
+import PhotosUI
 import SwiftUI
 import ZhongmiaoCore
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 struct QingyeScreen: View {
 
@@ -17,6 +23,9 @@ struct QingyeScreen: View {
     @State private var focusSection: String?
     @State private var showAddPlant = false
     @State private var guideTarget: GuideTarget?
+    @State private var editPlant: QingyePlant?
+    @State private var pendingDelete: QingyePlant?
+    @State private var actionError: String?
 
     init(
         service: ServiceDefinition,
@@ -50,6 +59,14 @@ struct QingyeScreen: View {
                     }
                 }
 
+                if let actionError {
+                    Section {
+                        Text(actionError)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+
                 Section {
                     roomChips
                         .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
@@ -67,6 +84,26 @@ struct QingyeScreen: View {
                 if store.snapshot != nil {
                     taskSections
                     plantSections
+
+                    Section {
+                        NavigationLink {
+                            QingyeRoomManagerView(baseURL: baseURL) {
+                                Task { await store.refresh() }
+                            }
+                        } label: {
+                            Label("房间管理", systemImage: "door.left.hand.open")
+                        }
+                        NavigationLink {
+                            QingyeDiaryGalleryView(
+                                baseURL: baseURL,
+                                plants: store.plants
+                            )
+                        } label: {
+                            Label("养护照片", systemImage: "photo.on.rectangle")
+                        }
+                    } footer: {
+                        Text("房间增删改与养护照片上传已可在原生完成；植物库导入、天气仍在网页版。")
+                    }
                 }
             }
             .onChange(of: focusSection) { _, newValue in
@@ -120,6 +157,26 @@ struct QingyeScreen: View {
                 await createPlant(draft)
             }
         }
+        .sheet(item: $editPlant) { plant in
+            QingyeAddPlantSheet(rooms: store.rooms, plant: plant) { draft in
+                await store.updatePlant(plant, draft: draft)
+            }
+        }
+        .confirmationDialog(
+            "删除植物",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            presenting: pendingDelete
+        ) { plant in
+            Button("删除", role: .destructive) {
+                Task { actionError = await store.deletePlant(plant) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { plant in
+            Text("「\(plant.name)」及其养护任务会从青野集移除。")
+        }
         .sheet(item: $guideTarget) { target in
             QingyeCareGuideSheet(plantID: target.plantID, plantName: target.name, baseURL: baseURL)
         }
@@ -128,7 +185,10 @@ struct QingyeScreen: View {
     /// 返回错误文案；nil 表示已成功创建。失败时由表单保留输入并展示原因。
     private func createPlant(_ draft: QingyePlantDraft) async -> String? {
         do {
-            let plant = try await QingyeClient(baseURL: baseURL).createPlant(draft)
+            var plant = try await QingyeClient(baseURL: baseURL).createPlant(draft)
+            if let photo = draft.photoData {
+                plant = try await QingyeClient(baseURL: baseURL).uploadPlantPhoto(id: plant.id, imageData: photo)
+            }
             await store.apply(created: plant)
             store.expandedPlantID = plant.id
             return nil
@@ -287,6 +347,12 @@ struct QingyeScreen: View {
                         },
                         onGuide: {
                             guideTarget = GuideTarget(plantID: plant.id, name: plant.name)
+                        },
+                        onEdit: {
+                            editPlant = plant
+                        },
+                        onDelete: {
+                            pendingDelete = plant
                         }
                     )
                 }
@@ -386,6 +452,8 @@ private struct QingyePlantRow: View {
     let onToggle: () -> Void
     let onCare: (String, String) -> Void
     let onGuide: () -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -459,6 +527,22 @@ private struct QingyePlantRow: View {
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                     }
+
+                    HStack(spacing: 12) {
+                        Button {
+                            onEdit()
+                        } label: {
+                            Label("编辑", systemImage: "square.and.pencil")
+                                .zmFont(.caption)
+                        }
+                        Button(role: .destructive) {
+                            onDelete()
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                                .zmFont(.caption)
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.leading, 32)
                 .transition(.opacity)
@@ -481,18 +565,44 @@ private struct QingyeAddPlantSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let rooms: [QingyeRoom]
+    /// 传入时为编辑，nil 为新建。
+    let plant: QingyePlant?
     /// 返回错误文案；nil 表示保存成功。
     let onSubmit: (QingyePlantDraft) async -> String?
 
-    @State private var name = ""
-    @State private var species = ""
-    @State private var roomID = 0
-    @State private var location = ""
-    @State private var light = ""
-    @State private var note = ""
-    @State private var acquired = Date()
-    @State private var hasAcquiredDate = false
+    @State private var name: String
+    @State private var species: String
+    @State private var roomID: Int
+    @State private var location: String
+    @State private var light: String
+    @State private var note: String
+    @State private var acquired: Date
+    @State private var hasAcquiredDate: Bool
+    @State private var photo: String
+    @State private var attributes: String
+    @State private var pickedPhoto: PhotosPickerItem? = nil
+    @State private var photoData: Data? = nil
     @State private var submit = FormSubmitState()
+
+    init(
+        rooms: [QingyeRoom],
+        plant: QingyePlant? = nil,
+        onSubmit: @escaping (QingyePlantDraft) async -> String?
+    ) {
+        self.rooms = rooms
+        self.plant = plant
+        self.onSubmit = onSubmit
+        _name = State(initialValue: plant?.name ?? "")
+        _species = State(initialValue: plant?.species ?? "")
+        _roomID = State(initialValue: plant?.roomId ?? 0)
+        _location = State(initialValue: plant?.location ?? "")
+        _light = State(initialValue: plant?.lightReq ?? "")
+        _note = State(initialValue: plant?.note ?? "")
+        _acquired = State(initialValue: plant?.acquiredDate ?? Date())
+        _hasAcquiredDate = State(initialValue: plant?.acquiredDate != nil)
+        _photo = State(initialValue: plant?.photo ?? "")
+        _attributes = State(initialValue: plant?.attributes ?? "")
+    }
 
     var body: some View {
         NavigationStack {
@@ -517,6 +627,22 @@ private struct QingyeAddPlantSheet: View {
                     }
                 }
 
+                Section("照片") {
+                    PhotosPicker(selection: $pickedPhoto, matching: .images) {
+                        Label(photoData == nil ? "选择照片" : "重新选择", systemImage: "photo")
+                    }
+                    .onChange(of: pickedPhoto) { _, item in
+                        guard let item else { return }
+                        Task {
+                            photoData = try? await item.loadTransferable(type: Data.self)
+                        }
+                    }
+                    if let photoData, let preview = PlatformImage(data: photoData) {
+                        preview
+                            .frame(maxHeight: 180)
+                    }
+                }
+
                 Section("养护条件") {
                     TextField("位置（可留空）", text: $location)
                     TextField("光照需求（可留空）", text: $light)
@@ -531,7 +657,7 @@ private struct QingyeAddPlantSheet: View {
                         .lineLimit(2...5)
                 }
             }
-            .navigationTitle("添加植物")
+            .navigationTitle(plant == nil ? "添加植物" : "编辑植物")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -540,7 +666,7 @@ private struct QingyeAddPlantSheet: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("添加") {
+                    Button(plant == nil ? "添加" : "保存") {
                         let draft = QingyePlantDraft(
                             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                             species: species.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -548,7 +674,10 @@ private struct QingyeAddPlantSheet: View {
                             note: note.trimmingCharacters(in: .whitespacesAndNewlines),
                             location: location.trimmingCharacters(in: .whitespacesAndNewlines),
                             lightRequirement: light.trimmingCharacters(in: .whitespacesAndNewlines),
-                            acquiredDate: hasAcquiredDate ? Self.dayString(acquired) : ""
+                            acquiredDate: hasAcquiredDate ? Self.dayString(acquired) : "",
+                            photo: photo,
+                            attributes: attributes,
+                            photoData: photoData.flatMap { ImageTranscoder.jpegData(from: $0, maxPixelSize: 1600) }
                         )
                         Task {
                             if await submit.run({ await onSubmit(draft) }) {
@@ -662,5 +791,598 @@ private enum QingyeDue {
         case 1: "明天"
         default: "\(days) 天后"
         }
+    }
+}
+
+// MARK: - 房间管理
+
+private struct QingyeRoomManagerView: View {
+
+    let baseURL: URL
+    let onChange: () -> Void
+
+    @State private var rooms: [QingyeRoom] = []
+    @State private var isLoading = false
+    @State private var error: String?
+    @State private var editor: RoomEditorTarget?
+    @State private var pendingDelete: QingyeRoom?
+
+    private struct RoomEditorTarget: Identifiable {
+        let id = UUID()
+        var room: QingyeRoom?
+    }
+
+    var body: some View {
+        List {
+            if let error {
+                Section {
+                    Text(error).zmFont(.caption).foregroundStyle(.red)
+                }
+            }
+
+            Section {
+                ForEach(rooms) { room in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(room.name).zmFont(.subheadline)
+                            Text(room.isOutdoor == true ? "室外" : "室内")
+                                .zmFont(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let count = room.count {
+                            Text("\(count) 株")
+                                .zmFont(.caption2, monospacedDigit: true)
+                                .foregroundStyle(.secondary)
+                        }
+                        Menu {
+                            Button {
+                                editor = RoomEditorTarget(room: room)
+                            } label: {
+                                Label("编辑", systemImage: "square.and.pencil")
+                            }
+                            Button(role: .destructive) {
+                                pendingDelete = room
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } footer: {
+                Text("有植物的房间不能直接删除，先把植物移到别的房间。")
+            }
+        }
+        .navigationTitle("房间管理")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .overlay {
+            if isLoading && rooms.isEmpty {
+                ProgressView()
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    editor = RoomEditorTarget(room: nil)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("新建房间")
+            }
+        }
+        .task { await load() }
+        .refreshable { await load() }
+        .sheet(item: $editor) { target in
+            QingyeRoomEditorSheet(room: target.room) { name, outdoor in
+                await save(target.room, name: name, isOutdoor: outdoor)
+            }
+        }
+        .confirmationDialog(
+            "删除房间",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            presenting: pendingDelete
+        ) { room in
+            Button("删除", role: .destructive) {
+                Task { await delete(room) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { room in
+            Text("「\(room.name)」下的植物需要先移走，否则服务端会拒绝删除。")
+        }
+    }
+
+    private func client() -> QingyeClient {
+        QingyeClient(baseURL: baseURL)
+    }
+
+    private func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            rooms = try await client().rooms()
+            error = nil
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func save(_ room: QingyeRoom?, name: String, isOutdoor: Bool) async -> String? {
+        do {
+            if let room {
+                _ = try await client().updateRoom(
+                    id: room.id,
+                    name: name,
+                    isOutdoor: isOutdoor,
+                    sort: room.sort ?? 0,
+                    icon: room.icon ?? ""
+                )
+            } else {
+                _ = try await client().createRoom(
+                    name: name,
+                    isOutdoor: isOutdoor,
+                    sort: rooms.count,
+                    icon: ""
+                )
+            }
+            await load()
+            onChange()
+            return nil
+        } catch {
+            return (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func delete(_ room: QingyeRoom) async {
+        do {
+            try await client().deleteRoom(id: room.id)
+            await load()
+            onChange()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+private struct QingyeRoomEditorSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let room: QingyeRoom?
+    let onSave: (String, Bool) async -> String?
+
+    @State private var name: String
+    @State private var isOutdoor: Bool
+    @State private var isSaving = false
+    @State private var error: String?
+
+    init(room: QingyeRoom?, onSave: @escaping (String, Bool) async -> String?) {
+        self.room = room
+        self.onSave = onSave
+        _name = State(initialValue: room?.name ?? "")
+        _isOutdoor = State(initialValue: room?.isOutdoor ?? false)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("房间名称", text: $name)
+                        .zmPlainTextInput()
+                    Toggle("室外空间", isOn: $isOutdoor)
+                }
+                if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle(room == nil ? "新建房间" : "编辑房间")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中…" : "保存") {
+                        Task { await save() }
+                    }
+                    .disabled(isSaving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func save() async {
+        guard !isSaving else { return }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+        let message = await onSave(
+            name.trimmingCharacters(in: .whitespacesAndNewlines),
+            isOutdoor
+        )
+        if let message {
+            error = message
+        } else {
+            dismiss()
+        }
+    }
+}
+
+// MARK: - 养护照片
+
+private struct QingyeDiaryGalleryView: View {
+
+    let baseURL: URL
+    let plants: [QingyePlant]
+
+    @State private var items: [QingyeDiary] = []
+    @State private var page = 1
+    @State private var total = 0
+    @State private var isLoading = false
+    @State private var error: String?
+    @State private var showUpload = false
+    @State private var selected: QingyeDiary?
+
+    private let columns = [GridItem(.adaptive(minimum: 108), spacing: 8)]
+
+    var body: some View {
+        ScrollView {
+            if let error {
+                Text(error)
+                    .zmFont(.caption)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+            }
+
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(items) { diary in
+                    Button {
+                        selected = diary
+                    } label: {
+                        photoCell(diary)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if items.count < total {
+                    Button {
+                        Task { await load(page: page + 1) }
+                    } label: {
+                        Label("加载更多", systemImage: "arrow.down.circle")
+                            .zmFont(.caption)
+                            .frame(maxWidth: .infinity, minHeight: 80)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
+        }
+        .overlay {
+            if isLoading && items.isEmpty {
+                ProgressView()
+            } else if items.isEmpty && !isLoading {
+                ContentUnavailableView(
+                    "还没有养护照片",
+                    systemImage: "photo.on.rectangle",
+                    description: Text("点右上角 + 上传第一张。")
+                )
+            }
+        }
+        .navigationTitle("养护照片")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showUpload = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("上传养护照片")
+            }
+        }
+        .task {
+            if items.isEmpty { await load(page: 1) }
+        }
+        .refreshable { await load(page: 1) }
+        .sheet(isPresented: $showUpload) {
+            QingyePhotoUploadSheet(plants: plants, baseURL: baseURL) {
+                await load(page: 1)
+            }
+        }
+        .sheet(item: $selected) { diary in
+            QingyePhotoDetailSheet(diary: diary, baseURL: baseURL) {
+                items.removeAll { $0.id == diary.id }
+                selected = nil
+                total = max(0, total - 1)
+            }
+        }
+    }
+
+    private func photoCell(_ diary: QingyeDiary) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            Group {
+                if let url = ServiceAssetURL.resolve(diary.image, baseURL: baseURL) {
+                    AsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().scaledToFill()
+                        } else {
+                            Rectangle().fill(.quaternary.opacity(0.35))
+                        }
+                    }
+                } else {
+                    Rectangle().fill(.quaternary.opacity(0.35))
+                }
+            }
+            .frame(height: 108)
+            .frame(maxWidth: .infinity)
+            .clipped()
+
+            VStack(alignment: .leading, spacing: 1) {
+                if let name = diary.plant?.name {
+                    Text(name).zmFont(.caption2, weight: .semibold)
+                }
+                if let taken = diary.takenAt {
+                    Text(taken.formatted(.dateTime.month().day()))
+                        .zmFont(.caption2)
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.black.opacity(0.35))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func load(page requested: Int) async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let result = try await QingyeClient(baseURL: baseURL).diaries(page: requested, pageSize: 30)
+            if requested == 1 {
+                items = result.list
+            } else {
+                let known = Set(items.map(\.id))
+                items += result.list.filter { !known.contains($0.id) }
+            }
+            page = requested
+            total = result.total ?? items.count
+            error = nil
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+private struct QingyePhotoUploadSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let plants: [QingyePlant]
+    let baseURL: URL
+    let onUploaded: () async -> Void
+
+    @State private var plantID: Int
+    @State private var caption = ""
+    @State private var picked: PhotosPickerItem?
+    @State private var imageData: Data?
+    @State private var isSaving = false
+    @State private var error: String?
+
+    init(plants: [QingyePlant], baseURL: URL, onUploaded: @escaping () async -> Void) {
+        self.plants = plants
+        self.baseURL = baseURL
+        self.onUploaded = onUploaded
+        _plantID = State(initialValue: plants.first?.id ?? 0)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("植物", selection: $plantID) {
+                        ForEach(plants) { plant in
+                            Text(plant.name).tag(plant.id)
+                        }
+                    }
+                    PhotosPicker(selection: $picked, matching: .images) {
+                        Label(
+                            imageData == nil ? "选择照片" : "重新选择照片",
+                            systemImage: "photo"
+                        )
+                    }
+                    .onChange(of: picked) { _, item in
+                        Task { await loadPicked(item) }
+                    }
+                    TextField("说明（可选）", text: $caption)
+                        .zmPlainTextInput()
+                }
+
+                if let imageData, let preview = PlatformImage(data: imageData) {
+                    Section("预览") {
+                        preview
+                            .frame(maxHeight: 220)
+                    }
+                }
+
+                if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("上传养护照片")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "上传中…" : "上传") {
+                        Task { await upload() }
+                    }
+                    .disabled(isSaving || imageData == nil || plantID == 0)
+                }
+            }
+        }
+    }
+
+    private func loadPicked(_ item: PhotosPickerItem?) async {
+        guard let item else { return }
+        do {
+            imageData = try await item.loadTransferable(type: Data.self)
+            error = nil
+        } catch {
+            self.error = "照片读取失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func upload() async {
+        guard !isSaving, let imageData, plantID != 0 else { return }
+        guard let jpeg = ImageTranscoder.jpegData(from: imageData) else {
+            error = "这张图片无法转码成 JPEG"
+            return
+        }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+        do {
+            _ = try await QingyeClient(baseURL: baseURL).uploadDiary(
+                plantID: plantID,
+                imageData: jpeg,
+                caption: caption.trimmingCharacters(in: .whitespacesAndNewlines),
+                takenAt: .now
+            )
+            await onUploaded()
+            dismiss()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+private struct QingyePhotoDetailSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let diary: QingyeDiary
+    let baseURL: URL
+    let onDeleted: () -> Void
+
+    @State private var isDeleting = false
+    @State private var confirmDelete = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let url = ServiceAssetURL.resolve(diary.image, baseURL: baseURL) {
+                        AsyncImage(url: url) { phase in
+                            if case .success(let image) = phase {
+                                image.resizable().scaledToFit()
+                            } else {
+                                ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    if let name = diary.plant?.name {
+                        Text(name).zmFont(.headline)
+                    }
+                    if let caption = diary.caption, !caption.isEmpty {
+                        Text(caption).zmFont(.body)
+                    }
+                    if let taken = diary.takenAt {
+                        Text(taken.formatted(.dateTime.year().month().day().hour().minute()))
+                            .zmFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let error {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("养护照片")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button(role: .destructive) {
+                        confirmDelete = true
+                    } label: {
+                        if isDeleting {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "trash")
+                        }
+                    }
+                    .disabled(isDeleting)
+                }
+            }
+            .confirmationDialog("删除这张养护照片？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("删除", role: .destructive) {
+                    Task { await delete() }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("记录会被删除；磁盘上的图片文件不会随之清理。")
+            }
+        }
+    }
+
+    private func delete() async {
+        guard !isDeleting else { return }
+        isDeleting = true
+        defer { isDeleting = false }
+        do {
+            try await QingyeClient(baseURL: baseURL).deleteDiary(id: diary.id)
+            onDeleted()
+            dismiss()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+/// PhotosPicker 返回的原始 Data 预览：iOS/macOS 各用各的图像类型。
+private struct PlatformImage: View {
+
+    private let image: Image
+
+    init?(data: Data) {
+        #if os(iOS)
+        guard let ui = UIImage(data: data) else { return nil }
+        image = Image(uiImage: ui)
+        #elseif os(macOS)
+        guard let ns = NSImage(data: data) else { return nil }
+        image = Image(nsImage: ns)
+        #else
+        return nil
+        #endif
+    }
+
+    var body: some View {
+        image.resizable().scaledToFit()
     }
 }

@@ -131,6 +131,48 @@ struct QiansiClient: Sendable {
         try await http.send("/events/\(id)", method: "DELETE")
     }
 
+    /// 编辑联系人。
+    ///
+    /// `PUT /people/{id}` 是整行覆盖，只带改过的字段会把其余列清空；
+    /// 所以先取服务端的完整对象，只替换表单管理的字段，再整份回写。
+    func updatePerson(_ person: QiansiPerson) async throws -> QiansiPerson {
+        var object = try await rawPerson(id: person.id)
+        object["name"] = person.name
+        object["nickname"] = person.nickname ?? ""
+        object["gender"] = person.gender ?? ""
+        object["birthday"] = person.birthday ?? ""
+        object["birthday_is_lunar"] = person.birthdayIsLunar ?? false
+        object["phone"] = person.phone ?? ""
+        object["wechat"] = person.wechat ?? ""
+        object["location"] = person.location ?? ""
+        object["notes"] = person.notes ?? ""
+        object["grade"] = person.grade ?? 0
+        // PUT 是整行覆盖：圈子的写入口是 category_ids，读取只给 categories。
+        // 不把读到的圈子 id 带回去，保存一次就会把人从所有圈子里移出。
+        if let categories = object["categories"] as? [[String: Any]] {
+            object["category_ids"] = categories.compactMap { $0["id"] as? Int }
+        }
+        object.removeValue(forKey: "stats")
+        object.removeValue(forKey: "introduced_by_name")
+
+        let body = try JSONSerialization.data(withJSONObject: object)
+        let data = try await http.data("/people/\(person.id)", method: "PUT", body: body)
+        do {
+            return try JSONDecoder().decode(QiansiPerson.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("牵丝编辑联系人：\(error.localizedDescription)")
+        }
+    }
+
+    private func rawPerson(id: String) async throws -> [String: Any] {
+        let data = try await http.data("/people/\(id)")
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw IntegrationAPIError.decoding("牵丝联系人详情不是 JSON 对象")
+        }
+        if let person = root["person"] as? [String: Any] { return person }
+        return root
+    }
+
     private struct AnniversaryBody: Encodable {
         let person_id: String?
         let title: String

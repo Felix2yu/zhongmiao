@@ -1,5 +1,11 @@
+import PhotosUI
 import SwiftUI
 import ZhongmiaoCore
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 struct DiarumScreen: View {
 
@@ -25,6 +31,19 @@ struct DiarumScreen: View {
     @State private var conflict = false
     @State private var pendingDate: Date?
     @State private var awaitingLogin = false
+
+    // 情绪 / 场景 / 标签
+    @State private var mood = 0
+    @State private var moodStates: Set<String> = []
+    @State private var scenarios: Set<String> = []
+    @State private var tagsText = ""
+
+    // 媒体与 AI
+    @State private var showPhotoPicker = false
+    @State private var pickedMedia: PhotosPickerItem?
+    @State private var isUploadingMedia = false
+    @State private var showMediaLibrary = false
+    @State private var showPolish = false
 
     // 搜索
     @State private var query = ""
@@ -82,6 +101,7 @@ struct DiarumScreen: View {
             }
 
             editorSection
+            metadataSection
             recentSection
             searchSection
 
@@ -92,7 +112,7 @@ struct DiarumScreen: View {
                     Label("在应用内打开网页版（媒体、AI 润色、导入导出）", systemImage: "safari")
                 }
             } footer: {
-                Text("原生保存只覆盖正文；情绪、场景、标签、天气保持原值。")
+                Text("正文、心情、场景与标签都会一起保存；照片与 AI 润色可在顶部菜单使用，导入导出仍在网页版。")
             }
         }
         .navigationTitle(service.name)
@@ -100,6 +120,33 @@ struct DiarumScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button {
+                        showPhotoPicker = true
+                    } label: {
+                        Label("插入照片", systemImage: "photo")
+                    }
+                    .disabled(isUploadingMedia || client() == nil)
+
+                    Button {
+                        showMediaLibrary = true
+                    } label: {
+                        Label("媒体库", systemImage: "photo.on.rectangle")
+                    }
+                    .disabled(client() == nil)
+
+                    Button {
+                        showPolish = true
+                    } label: {
+                        Label("AI 润色", systemImage: "sparkles")
+                    }
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("更多操作")
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     Task { await save() }
@@ -151,6 +198,25 @@ struct DiarumScreen: View {
         }
         .sheet(isPresented: $showCredential) {
             CredentialSheet(definition: definition, service: service)
+        }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $pickedMedia, matching: .images)
+        .onChange(of: pickedMedia) { _, item in
+            Task { await insertPhoto(item) }
+        }
+        .sheet(isPresented: $showMediaLibrary) {
+            if let jwt = store.center.credential(for: "diarum")?.jwt, !jwt.isEmpty {
+                DiarumMediaLibrarySheet(baseURL: baseURL, jwt: jwt) { media in
+                    appendImageTag(media)
+                }
+            }
+        }
+        .sheet(isPresented: $showPolish) {
+            if let jwt = store.center.credential(for: "diarum")?.jwt, !jwt.isEmpty {
+                DiarumPolishSheet(original: text, baseURL: baseURL, jwt: jwt) { polished in
+                    text = polished
+                    saveNote = "已采用润色结果，记得保存"
+                }
+            }
         }
         .confirmationDialog("这一天有未保存的修改", isPresented: Binding(
             get: { pendingDate != nil },
@@ -271,6 +337,98 @@ struct DiarumScreen: View {
         }
     }
 
+    private var metadataSection: some View {
+        Section {
+            Picker("心情", selection: $mood) {
+                Text("未记录").tag(0)
+                ForEach(Self.moodLevels, id: \.value) { level in
+                    Text("\(level.emoji) \(level.label)").tag(level.value)
+                }
+            }
+            .pickerStyle(.menu)
+
+            if !moodStateOptions.isEmpty {
+                chipRow(title: "情绪", options: moodStateOptions, selection: $moodStates)
+            }
+            chipRow(title: "场景", options: Self.scenarioOptions, selection: $scenarios)
+
+            TextField("标签（用逗号分隔）", text: $tagsText)
+                .zmPlainTextInput()
+        } header: {
+            Text("心情与场景")
+        } footer: {
+            Text("和正文一起保存；清空后保存会同步清掉服务端的旧值。")
+        }
+    }
+
+    private func chipRow(
+        title: String,
+        options: [String],
+        selection: Binding<Set<String>>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .zmFont(.caption2)
+                .foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(options, id: \.self) { option in
+                        let selected = selection.wrappedValue.contains(option)
+                        Button {
+                            if selected {
+                                selection.wrappedValue.remove(option)
+                            } else {
+                                selection.wrappedValue.insert(option)
+                            }
+                        } label: {
+                            Text(option)
+                                .zmFont(.caption2)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    selected ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.10),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private var moodStateOptions: [String] {
+        Self.moodStates[mood] ?? []
+    }
+
+    private static let moodLevels: [(value: Int, emoji: String, label: String)] = [
+        (1, "😞", "非常不愉快"),
+        (2, "😔", "不愉快"),
+        (3, "😐", "不悲不喜"),
+        (4, "😊", "愉快"),
+        (5, "🤩", "非常愉快")
+    ]
+
+    /// 与吾身网页版 `diaryEmoji.ts` 保持一致的分档。
+    private static let moodStates: [Int: [String]] = [
+        0: [],
+        1: ["愤怒", "厌恶", "有压力", "烦躁", "伤心", "焦虑", "尴尬", "忧虑", "孤独", "害怕",
+            "沮丧", "内疚", "挫败", "不堪重负", "恼火", "失望", "羞愧", "嫉妒", "无望", "精疲力尽"],
+        2: ["愤怒", "厌恶", "有压力", "烦躁", "伤心", "焦虑", "尴尬", "忧虑", "孤独", "害怕",
+            "沮丧", "内疚", "挫败", "不堪重负", "恼火", "失望", "羞愧", "嫉妒", "无望", "精疲力尽"],
+        3: ["满足", "平静", "平和"],
+        4: ["惊奇", "欢乐", "愉悦", "平静", "兴奋", "勇敢", "满意", "平和", "自豪",
+            "如释重负", "热忱", "自信", "感恩", "开心", "满怀希望", "满足"],
+        5: ["惊奇", "欢乐", "愉悦", "平静", "兴奋", "勇敢", "满意", "平和", "自豪",
+            "如释重负", "热忱", "自信", "感恩", "开心", "满怀希望", "满足"]
+    ]
+
+    private static let scenarioOptions = [
+        "健康", "心灵", "社群", "家务", "时事", "健身", "家人", "工作", "金钱",
+        "照顾", "朋友", "教育", "爱好", "约会", "天气", "身份", "伴侣", "旅行"
+    ]
+
     @ViewBuilder
     private var recentSection: some View {
         if let recent = store.snapshot?.recent, !recent.isEmpty {
@@ -362,6 +520,17 @@ struct DiarumScreen: View {
 
     private var isDirty: Bool {
         text != (baseline?.content ?? "")
+            || mood != (baseline?.mood ?? 0)
+            || moodStates != Set(baseline?.moodStates ?? [])
+            || scenarios != Set(baseline?.scenarios ?? [])
+            || Set(currentTags) != Set(baseline?.tags ?? [])
+    }
+
+    private var currentTags: [String] {
+        tagsText
+            .split(whereSeparator: { $0 == "," || $0 == "，" || $0 == " " })
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
     }
 
     private var currentDateString: String {
@@ -495,16 +664,14 @@ struct DiarumScreen: View {
 
         do {
             let diary = try await client.diary(date: QiansiLocalDate.dayString(date))
-            baseline = diary
-            text = diary?.content ?? ""
+            apply(diary)
         } catch let error as IntegrationAPIError where error.needsReauthorization {
             // 钥匙串里是旧 JWT：重登一次再试，仍不行才报错。
             if await store.center.reauthenticateIfPossible(serviceID: "diarum", baseURL: baseURL),
                let retry = self.client(),
                let diary = try? await retry.diary(date: QiansiLocalDate.dayString(date)) {
                 awaitingLogin = false
-                baseline = diary
-                text = diary.content ?? ""
+                apply(diary)
                 return
             }
             loadError = error.userMessage
@@ -513,6 +680,15 @@ struct DiarumScreen: View {
             loadError = error.localizedDescription
             store.center.reportError(error, for: "diarum")
         }
+    }
+
+    private func apply(_ diary: DiarumDiary?) {
+        baseline = diary
+        text = diary?.content ?? ""
+        mood = diary?.mood ?? 0
+        moodStates = Set(diary?.moodStates ?? [])
+        scenarios = Set(diary?.scenarios ?? [])
+        tagsText = (diary?.tags ?? []).joined(separator: "，")
     }
 
     private func save(force: Bool = false) async {
@@ -535,8 +711,17 @@ struct DiarumScreen: View {
                     return
                 }
             }
-            let saved = try await client.save(date: currentDateString, content: text)
-            baseline = saved
+            // 这一天没读出来时只保存正文，别用空表单把服务端原有的元数据清掉。
+            let metadataAvailable = loadError == nil
+            let saved = try await client.save(
+                date: currentDateString,
+                content: text,
+                mood: metadataAvailable ? mood : nil,
+                moodStates: metadataAvailable ? Array(moodStates.intersection(moodStateOptions)).sorted() : nil,
+                scenarios: metadataAvailable ? Array(scenarios).sorted() : nil,
+                tags: metadataAvailable ? currentTags : nil
+            )
+            apply(saved)
             text = saved.content ?? text
             saveNote = "已保存 " + Date.now.formatted(.dateTime.hour().minute().second())
             store.center.markValid(serviceID: "diarum")
@@ -547,8 +732,37 @@ struct DiarumScreen: View {
         }
     }
 
-    private func search() async {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func insertPhoto(_ item: PhotosPickerItem?) async {
+        guard let item, let client = client() else {
+            pickedMedia = nil
+            return
+        }
+        isUploadingMedia = true
+        defer {
+            isUploadingMedia = false
+            pickedMedia = nil
+        }
+        do {
+            guard let raw = try await item.loadTransferable(type: Data.self),
+                  let jpeg = ImageTranscoder.jpegData(from: raw, maxPixelSize: 2400) else {
+                saveNote = "照片读取失败或无法转码"
+                return
+            }
+            let media = try await client.uploadMedia(jpeg)
+            appendImageTag(media)
+            // 图片与日记的关联靠正文里的 img 标签重建，插入后立刻保存一次。
+            await save()
+        } catch {
+            saveNote = "插入照片失败：" + error.localizedDescription
+        }
+    }
+
+    private func appendImageTag(_ media: DiarumMedia) {
+        let tag = "\n<img src=\"/api/v1/files/media/\(media.id)/\(media.file)\">\n"
+        text += tag
+    }
+
+    private func search() async {        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             hits = []
             return
@@ -594,4 +808,315 @@ struct DiarumScreen: View {
         guard let parsed = QiansiLocalDate.parse(target.identifier) else { return nil }
         return QiansiLocalDate.startOfDay(parsed)
     }
+}
+
+// MARK: - 媒体库
+
+private struct DiarumMediaLibrarySheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let baseURL: URL
+    let jwt: String
+    let onInsert: (DiarumMedia) -> Void
+
+    @State private var items: [DiarumMedia] = []
+    @State private var isLoading = false
+    @State private var error: String?
+    @State private var selected: DiarumMedia?
+
+    private let columns = [GridItem(.adaptive(minimum: 100), spacing: 8)]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if let error {
+                    Text(error)
+                        .zmFont(.caption)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                }
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(items) { media in
+                        Button {
+                            selected = media
+                        } label: {
+                            DiarumMediaThumb(media: media, baseURL: baseURL, jwt: jwt)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal)
+            }
+            .overlay {
+                if isLoading && items.isEmpty {
+                    ProgressView()
+                } else if items.isEmpty && !isLoading {
+                    ContentUnavailableView(
+                        "还没有媒体",
+                        systemImage: "photo.on.rectangle",
+                        description: Text("在日记里点「插入照片」上传后，会出现在这里。")
+                    )
+                }
+            }
+            .navigationTitle("媒体库")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .task { await load() }
+            .refreshable { await load() }
+            .sheet(item: $selected) { media in
+                DiarumMediaDetailSheet(media: media, baseURL: baseURL, jwt: jwt) {
+                    onInsert(media)
+                    dismiss()
+                } onDeleted: {
+                    items.removeAll { $0.id == media.id }
+                    selected = nil
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let page = try await DiarumClient(baseURL: baseURL, jwt: jwt).media(page: 1, perPage: 60)
+            items = page.items
+            error = nil
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+private struct DiarumMediaThumb: View {
+
+    let media: DiarumMedia
+    let baseURL: URL
+    let jwt: String
+
+    @State private var data: Data?
+
+    var body: some View {
+        ZStack {
+            if let data, let image = diarumPlatformImage(data) {
+                image
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Rectangle().fill(.quaternary.opacity(0.35))
+                Image(systemName: "photo").foregroundStyle(.secondary)
+            }
+        }
+        .frame(height: 100)
+        .frame(maxWidth: .infinity)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .task {
+            data = try? await DiarumClient(baseURL: baseURL, jwt: jwt).mediaData(id: media.id, file: media.file)
+        }
+    }
+}
+
+private struct DiarumMediaDetailSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let media: DiarumMedia
+    let baseURL: URL
+    let jwt: String
+    let onInsert: () -> Void
+    let onDeleted: () -> Void
+
+    @State private var data: Data?
+    @State private var error: String?
+    @State private var isDeleting = false
+    @State private var confirmDelete = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                Spacer(minLength: 0)
+                if let data, let image = diarumPlatformImage(data) {
+                    image
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    ProgressView()
+                }
+                Spacer(minLength: 0)
+                if let error {
+                    Text(error).zmFont(.caption).foregroundStyle(.red)
+                }
+            }
+            .padding()
+            .navigationTitle(media.name ?? "媒体")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("插入到日记") { onInsert() }
+                        .disabled(data == nil)
+                }
+                ToolbarItem(placement: .destructiveAction) {
+                    Button(role: .destructive) {
+                        confirmDelete = true
+                    } label: {
+                        if isDeleting {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "trash")
+                        }
+                    }
+                    .disabled(isDeleting)
+                }
+            }
+            .task {
+                do {
+                    data = try await DiarumClient(baseURL: baseURL, jwt: jwt).mediaData(id: media.id, file: media.file)
+                } catch {
+                    self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+                }
+            }
+            .confirmationDialog("删除这张媒体？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("删除", role: .destructive) {
+                    Task { await delete() }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("从媒体库软删除；引用它的日记不会自动改动。")
+            }
+        }
+    }
+
+    private func delete() async {
+        guard !isDeleting else { return }
+        isDeleting = true
+        defer { isDeleting = false }
+        do {
+            try await DiarumClient(baseURL: baseURL, jwt: jwt).deleteMedia(id: media.id)
+            onDeleted()
+            dismiss()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+// MARK: - AI 润色
+
+private struct DiarumPolishSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let original: String
+    let baseURL: URL
+    let jwt: String
+    let onApply: (String) -> Void
+
+    @State private var mode = "medium"
+    @State private var result: String?
+    @State private var isLoading = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("力度", selection: $mode) {
+                        Text("温和").tag("medium")
+                        Text("大幅").tag("strong")
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: mode) { _, _ in
+                        Task { await polish() }
+                    }
+                }
+
+                Section("原文") {
+                    Text(original)
+                        .zmFont(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(6)
+                }
+
+                if isLoading {
+                    Section {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在润色…").zmFont(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                } else if let result {
+                    Section("润色结果") {
+                        Text(result).zmFont(.body)
+                    }
+                }
+            }
+            .navigationTitle("AI 润色")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("采用") {
+                        if let result {
+                            onApply(result)
+                            dismiss()
+                        }
+                    }
+                    .disabled(result == nil || isLoading)
+                }
+            }
+            .task { await polish() }
+        }
+    }
+
+    private func polish() async {
+        guard !isLoading else { return }
+        isLoading = true
+        error = nil
+        defer { isLoading = false }
+        do {
+            result = try await DiarumClient(baseURL: baseURL, jwt: jwt).polish(content: original, mode: mode)
+        } catch let error as IntegrationAPIError {
+            if case .http(let status, _) = error, status == 503 {
+                self.error = "吾身还没有配置 AI 服务，请先在网页版设置里启用。"
+            } else {
+                self.error = error.userMessage
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private func diarumPlatformImage(_ data: Data) -> Image? {
+    #if os(iOS)
+    guard let image = UIImage(data: data) else { return nil }
+    return Image(uiImage: image)
+    #elseif os(macOS)
+    guard let image = NSImage(data: data) else { return nil }
+    return Image(nsImage: image)
+    #else
+    return nil
+    #endif
 }

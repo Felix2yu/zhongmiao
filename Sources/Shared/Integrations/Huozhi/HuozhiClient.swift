@@ -78,6 +78,27 @@ struct HuozhiClient: Sendable {
         throw IntegrationAPIError.decoding("货殖信用卡摘要")
     }
 
+    func budgets(bookID: Int) async throws -> [HuozhiBudget] {
+        let data = try await payload("/budgets", query: [URLQueryItem(name: "book_id", value: String(bookID))])
+        if data == Data("null".utf8) { return [] }
+        do {
+            return try HuozhiDate.decoder.decode([HuozhiBudget].self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("货殖预算：\(error.localizedDescription)")
+        }
+    }
+
+    func createBook(name: String) async throws -> HuozhiBook {
+        let body = try JSONSerialization.data(withJSONObject: ["name": name])
+        let data = try await http.data("/books", method: "POST", body: body)
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        do {
+            return try HuozhiDate.decoder.decode(HuozhiBook.self, from: payload)
+        } catch {
+            throw IntegrationAPIError.decoding("货殖新建账本：\(error.localizedDescription)")
+        }
+    }
+
     func create(_ draft: HuozhiDraft, currency: String?) async throws -> HuozhiTransaction {
         let body = try JSONEncoder().encode(
             CreateBody(

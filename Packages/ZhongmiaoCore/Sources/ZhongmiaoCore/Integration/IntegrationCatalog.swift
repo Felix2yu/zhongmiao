@@ -128,15 +128,17 @@ public enum IntegrationCatalog {
             capabilities: [
                 IntegrationCapability("账户余额与资产概览"),
                 IntegrationCapability("信用卡账单与还款日"),
+                IntegrationCapability("预算进度"),
                 IntegrationCapability("分类与书籍"),
                 IntegrationCapability("近期流水"),
                 IntegrationCapability("支出", isWrite: true),
                 IntegrationCapability("收入", isWrite: true),
                 IntegrationCapability("转账", isWrite: true),
-                IntegrationCapability("信用卡还款", isWrite: true)
+                IntegrationCapability("信用卡还款", isWrite: true),
+                IntegrationCapability("新建账本", isWrite: true)
             ],
-            summary: "原生记账、信用卡还款与资产概览",
-            webOnlyNote: "预算、分期、借贷、报销、导入导出、对账、账户与分类管理仍在网页版。",
+            summary: "原生记账、预算、信用卡还款与资产概览",
+            webOnlyNote: "分期、借贷、报销、导入导出、对账、账户与分类管理仍在网页版。",
             supportsReminders: false
         ),
         IntegrationDefinition(
@@ -154,7 +156,8 @@ public enum IntegrationCatalog {
                 IntegrationCapability("新建约会", isWrite: true),
                 IntegrationCapability("编辑纪念日", isWrite: true),
                 IntegrationCapability("归档纪念日与约会", isWrite: true),
-                IntegrationCapability("完成提醒", isWrite: true)
+                IntegrationCapability("完成提醒", isWrite: true),
+                IntegrationCapability("编辑联系人", isWrite: true)
             ],
             summary: "联系人、生日与约会提醒",
             webOnlyNote: "关系图谱、批量编辑、vCard 导入、约会编辑与往来金额挂账仍在网页版。",
@@ -172,10 +175,14 @@ public enum IntegrationCatalog {
                 IntegrationCapability("养护记录"),
                 IntegrationCapability("完成/推迟任务", isWrite: true),
                 IntegrationCapability("记录浇水施肥", isWrite: true),
-                IntegrationCapability("新建植物", isWrite: true)
+                IntegrationCapability("新建植物", isWrite: true),
+                IntegrationCapability("编辑/删除植物", isWrite: true),
+                IntegrationCapability("房间增删改", isWrite: true),
+                IntegrationCapability("植物头像上传", isWrite: true),
+                IntegrationCapability("养护照片浏览与上传", isWrite: true)
             ],
-            summary: "植物养护待办与提醒",
-            webOnlyNote: "照片、图库、植物库导入、天气、房间管理仍在网页版。",
+            summary: "植物养护待办、提醒、房间与照片",
+            webOnlyNote: "植物库导入、天气仍在网页版。",
             supportsReminders: true
         ),
         IntegrationDefinition(
@@ -190,10 +197,14 @@ public enum IntegrationCatalog {
                 IntegrationCapability("演出详情"),
                 IntegrationCapability("看板与剧种/城市分布"),
                 IntegrationCapability("录入演出", isWrite: true),
-                IntegrationCapability("标记已观看", isWrite: true)
+                IntegrationCapability("编辑演出与评分", isWrite: true),
+                IntegrationCapability("标记已观看", isWrite: true),
+                IntegrationCapability("票根/现场照", isWrite: true),
+                IntegrationCapability("新建/删除剧种与演员", isWrite: true),
+                IntegrationCapability("场馆新建/改名/删除", isWrite: true)
             ],
-            summary: "演出浏览、录入与统计",
-            webOnlyNote: "剧种/演员/场馆管理、照片、批量编辑、导入导出、备份仍在网页版。",
+            summary: "演出浏览、录入、编辑、照片与主数据",
+            webOnlyNote: "批量编辑、导入导出、备份仍在网页版。",
             supportsReminders: false
         ),
         IntegrationDefinition(
@@ -206,10 +217,13 @@ public enum IntegrationCatalog {
                 IntegrationCapability("最近日记"),
                 IntegrationCapability("搜索正文"),
                 IntegrationCapability("连续天数与总数"),
-                IntegrationCapability("写/改当天正文", isWrite: true)
+                IntegrationCapability("写/改当天正文", isWrite: true),
+                IntegrationCapability("心情、场景与标签", isWrite: true),
+                IntegrationCapability("插入照片与媒体库", isWrite: true),
+                IntegrationCapability("AI 润色", isWrite: true)
             ],
-            summary: "日记浏览、检索与原生撰写",
-            webOnlyNote: "情绪/场景/标签编辑、媒体、AI 润色、导入导出仍在网页版。",
+            summary: "日记浏览、检索、原生撰写、照片与润色",
+            webOnlyNote: "导入导出仍在网页版。",
             supportsReminders: true
         ),
         IntegrationDefinition(
@@ -224,10 +238,11 @@ public enum IntegrationCatalog {
                 IntegrationCapability("到期提醒"),
                 IntegrationCapability("统计"),
                 IntegrationCapability("完成任务", isWrite: true),
-                IntegrationCapability("习惯打卡", isWrite: true)
+                IntegrationCapability("习惯打卡", isWrite: true),
+                IntegrationCapability("新建/编辑/删除任务", isWrite: true)
             ],
             summary: "今日任务、习惯与到期提醒",
-            webOnlyNote: "项目/清单管理、任务编辑、复盘、CalDAV 仍在网页版。",
+            webOnlyNote: "项目/清单管理、子任务、复盘、批量与 CalDAV 仍在网页版。",
             supportsReminders: true
         ),
         IntegrationDefinition(
@@ -242,9 +257,10 @@ public enum IntegrationCatalog {
                 IntegrationCapability("RSS 状态"),
                 IntegrationCapability("暂停/继续", isWrite: true),
                 IntegrationCapability("校验", isWrite: true),
-                IntegrationCapability("限速", isWrite: true)
+                IntegrationCapability("单任务上传限速", isWrite: true),
+                IntegrationCapability("添加下载", isWrite: true)
             ],
-            summary: "下载看板与可逆操作",
+            summary: "下载看板、可逆操作与添加下载",
             webOnlyNote: "删除文件、RSS 编辑、文件管理、设置仍在网页版。",
             supportsReminders: false
         ),
@@ -259,10 +275,11 @@ public enum IntegrationCatalog {
                 IntegrationCapability("消息时间线"),
                 IntegrationCapability("搜索"),
                 IntegrationCapability("标记已读", isWrite: true),
-                IntegrationCapability("删除消息", isWrite: true)
+                IntegrationCapability("删除消息", isWrite: true),
+                IntegrationCapability("发布消息", isWrite: true)
             ],
-            summary: "主题与消息浏览",
-            webOnlyNote: "发布消息、账户/ACL、Web Push 仍在网页版。",
+            summary: "主题与消息浏览、发布",
+            webOnlyNote: "账户/ACL、Web Push 仍在网页版。",
             supportsReminders: false
         ),
         IntegrationDefinition(
@@ -274,12 +291,15 @@ public enum IntegrationCatalog {
                 IntegrationCapability("周期倒计时"),
                 IntegrationCapability("异常提示"),
                 IntegrationCapability("通知状态"),
-                IntegrationCapability("记录历史"),
+                IntegrationCapability("跨月记录历史"),
+                IntegrationCapability("每日记录"),
                 IntegrationCapability("新增记录人", isWrite: true),
-                IntegrationCapability("记一次经期", isWrite: true)
+                IntegrationCapability("记一次经期", isWrite: true),
+                IntegrationCapability("编辑/删除经期与记录人", isWrite: true),
+                IntegrationCapability("日记录入", isWrite: true)
             ],
-            summary: "周期倒计时、记录历史与经期登记",
-            webOnlyNote: "日记录入、跨月查询、统计与导出仍在网页版。",
+            summary: "周期倒计时、记录历史与每日记录",
+            webOnlyNote: "统计与导出仍在网页版。",
             supportsReminders: true
         ),
         IntegrationDefinition(
@@ -293,10 +313,13 @@ public enum IntegrationCatalog {
                 IntegrationCapability("月度统计"),
                 IntegrationCapability("热力图"),
                 IntegrationCapability("搜索标题与 UP 主"),
-                IntegrationCapability("按主分类筛选")
+                IntegrationCapability("按主分类筛选"),
+                IntegrationCapability("视频详情"),
+                IntegrationCapability("编辑备注", isWrite: true),
+                IntegrationCapability("删除观看记录", isWrite: true)
             ],
-            summary: "观看记录、搜索与统计看板",
-            webOnlyNote: "删除记录（后端标注待实现）、导出、视频详情仍在网页版。",
+            summary: "观看记录、搜索、详情、备注与统计看板",
+            webOnlyNote: "导出、热门与标题分析仍在网页版。",
             supportsReminders: false
         ),
         IntegrationDefinition(
@@ -309,11 +332,14 @@ public enum IntegrationCatalog {
                 IntegrationCapability("Release 通知"),
                 IntegrationCapability("未读/失败计数"),
                 IntegrationCapability("添加监控仓库", isWrite: true),
+                IntegrationCapability("暂停/恢复监控", isWrite: true),
+                IntegrationCapability("删除仓库", isWrite: true),
+                IntegrationCapability("GitHub Token 安全设置", isWrite: true),
                 IntegrationCapability("立即检查全部仓库", isWrite: true),
                 IntegrationCapability("重发失败通知", isWrite: true)
             ],
-            summary: "版本发布动态",
-            webOnlyNote: "仓库删除、监控设置与 GitHub Token 仍在网页版。",
+            summary: "版本发布动态、仓库与 Token 管理",
+            webOnlyNote: "检查间隔、翻译与通知渠道等设置仍在网页版。",
             supportsReminders: false
         ),
         IntegrationDefinition(

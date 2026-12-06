@@ -76,10 +76,27 @@ struct MujianRecord: Codable, Hashable, Sendable, Identifiable {
     var activeStatus: Int?
     var price: Double?
     var cover: String?
+    var coverFile: String?
+    var coverThumb: String?
 
     var startsAt: Date? {
         guard let date, date > 0 else { return nil }
         return Date(timeIntervalSince1970: TimeInterval(date))
+    }
+
+    /// 可展示的封面地址。列表接口给的是存储 key，需要补 `/uploads/` 前缀；
+    /// `cover` 还可能是外部 URL、data URI 或无扩展名的旧 uuid，都要能识别并跳过。
+    func coverURL(baseURL: URL?) -> URL? {
+        for candidate in [coverThumb, coverFile, cover] {
+            guard let raw = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty, !raw.hasPrefix("data:") else { continue }
+            if raw.hasPrefix("http://") || raw.hasPrefix("https://") || raw.hasPrefix("/uploads/") {
+                return MujianCoverURL.resolve(raw, baseURL: baseURL)
+            }
+            if raw.hasPrefix("/") || !raw.contains(".") { continue }
+            return MujianCoverURL.resolve("/uploads/" + raw, baseURL: baseURL)
+        }
+        return nil
     }
 
     var categoryLabel: String {
@@ -104,6 +121,51 @@ struct MujianRecordList: Codable, Sendable {
 struct MujianCategory: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var name: String
+}
+
+/// 记录关联的票根/现场照。`fileName` 是存储 key（`covers/xxx.webp`）。
+struct MujianPhoto: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var recordId: String?
+    var fileName: String
+    var sort: Int?
+}
+
+struct MujianPhotoList: Codable, Sendable {
+    var photos: [MujianPhoto]
+}
+
+struct MujianUploadResult: Codable, Sendable {
+    var key: String
+    var thumb: String?
+    var created: Bool?
+}
+
+struct MujianDrama: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var categoryNames: [String]?
+    var recordCount: Int?
+}
+
+struct MujianArtist: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var recordCount: Int?
+}
+
+struct MujianVenue: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var city: String?
+    var lat: Double?
+    var lng: Double?
+    var recordCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, city, lat, lng
+        case recordCount = "record_count"
+    }
 }
 
 struct MujianSnapshot: Codable, Sendable {

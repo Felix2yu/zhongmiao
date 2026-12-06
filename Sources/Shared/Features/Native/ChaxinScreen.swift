@@ -15,6 +15,9 @@ struct ChaxinScreen: View {
     @State private var isWorking = false
     @State private var actionError: String?
     @State private var actionNote: String?
+    @State private var pendingDelete: ChaxinRepo?
+    @State private var busyRepoIDs: Set<Int64> = []
+    @State private var showSettings = false
 
     init(
         service: ServiceDefinition,
@@ -157,6 +160,29 @@ struct ChaxinScreen: View {
                             if repo.monitored == true {
                                 CapsuleTag(text: "监控中", tint: .green)
                             }
+                            if busyRepoIDs.contains(repo.id) {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Menu {
+                                    Button {
+                                        Task { await setMonitored(repo, !(repo.monitored == true)) }
+                                    } label: {
+                                        Label(
+                                            repo.monitored == true ? "暂停监控" : "恢复监控",
+                                            systemImage: repo.monitored == true ? "pause.circle" : "play.circle"
+                                        )
+                                    }
+                                    Button(role: .destructive) {
+                                        pendingDelete = repo
+                                    } label: {
+                                        Label("删除仓库", systemImage: "trash")
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .accessibilityLabel("更多操作")
+                            }
                         }
                         .padding(.vertical, 1)
                     }
@@ -172,7 +198,7 @@ struct ChaxinScreen: View {
                     Label("仓库管理与监控设置", systemImage: "safari")
                 }
             } footer: {
-                Text("原生不读取 /api/settings，避免把 GitHub Token 带到界面上。")
+                Text("仓库管理与 GitHub Token 都可在原生完成；检查间隔等其余设置仍在网页版。")
             }
         }
         .navigationTitle(service.name)
@@ -194,6 +220,12 @@ struct ChaxinScreen: View {
                         Label("立即检查全部仓库", systemImage: "arrow.triangle.2.circlepath")
                     }
                     .disabled(isWorking)
+
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Label("Token 与设置", systemImage: "gearshape")
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -220,6 +252,24 @@ struct ChaxinScreen: View {
             ChaxinAddRepoSheet { name in
                 await addRepo(name)
             }
+        }
+        .sheet(isPresented: $showSettings) {
+            ChaxinSettingsSheet(baseURL: baseURL)
+        }
+        .confirmationDialog(
+            "删除仓库",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            presenting: pendingDelete
+        ) { repo in
+            Button("删除", role: .destructive) {
+                Task { await deleteRepo(repo) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { repo in
+            Text("「\(repo.fullName)」会从察新移除；配置了 GitHub Token 时还会在 GitHub 上取消 star，且不可撤销。")
         }
     }
 
@@ -283,6 +333,36 @@ struct ChaxinScreen: View {
         do {
             try await ChaxinClient(baseURL: baseURL).runMonitor()
             actionNote = "检查完成"
+            await store.refresh()
+        } catch {
+            actionError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func setMonitored(_ repo: ChaxinRepo, _ monitored: Bool) async {
+        guard !busyRepoIDs.contains(repo.id) else { return }
+        busyRepoIDs.insert(repo.id)
+        actionError = nil
+        actionNote = nil
+        defer { busyRepoIDs.remove(repo.id) }
+        do {
+            try await ChaxinClient(baseURL: baseURL).setMonitored(id: repo.id, monitored: monitored)
+            actionNote = monitored ? "已恢复监控 \(repo.fullName)" : "已暂停监控 \(repo.fullName)"
+            await store.refresh()
+        } catch {
+            actionError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func deleteRepo(_ repo: ChaxinRepo) async {
+        guard !busyRepoIDs.contains(repo.id) else { return }
+        busyRepoIDs.insert(repo.id)
+        actionError = nil
+        actionNote = nil
+        defer { busyRepoIDs.remove(repo.id) }
+        do {
+            try await ChaxinClient(baseURL: baseURL).deleteRepo(id: repo.id)
+            actionNote = "已删除 \(repo.fullName)"
             await store.refresh()
         } catch {
             actionError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
@@ -364,6 +444,130 @@ private struct ChaxinAddRepoSheet: View {
                     .disabled(submit.isSaving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+        }
+    }
+}
+
+// MARK: - 设置
+
+private struct ChaxinSettingsSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let baseURL: URL
+
+    @State private var settings: ChaxinPublicSettings?
+    @State private var newToken = ""
+    @State private var isLoading = false
+    @State private var isSaving = false
+    @State private var message: String?
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if isLoading && settings == nil {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在读取…").foregroundStyle(.secondary)
+                        }
+                    } else if let settings {
+                        LabeledContent("GitHub Token", value: settings.githubTokenSet ? "已配置 \(settings.githubTokenHint)" : "未配置")
+                        if let interval = settings.pollInterval, !interval.isEmpty {
+                            LabeledContent("检查间隔", value: interval)
+                        }
+                        if let max = settings.maxNotifications {
+                            LabeledContent("通知上限", value: max == 0 ? "不限" : "\(max)")
+                        }
+                        if let notify = settings.notifyURL, !notify.isEmpty {
+                            LabeledContent("通知地址", value: notify)
+                                .lineLimit(1)
+                        }
+                        if let first = settings.notifyOnFirstRun {
+                            LabeledContent("首次运行通知", value: first ? "开" : "关")
+                        }
+                        if let stars = settings.monitorNewStars {
+                            LabeledContent("监控新 Star", value: stars ? "开" : "关")
+                        }
+                    }
+                } header: {
+                    Text("当前状态")
+                } footer: {
+                    Text("Token 只写不读；保存后会立即向 GitHub 校验。")
+                }
+
+                Section {
+                    SecureField("粘贴新的 GitHub Token", text: $newToken)
+                        .zmPlainTextInput()
+                    Button(isSaving ? "保存中…" : "保存 Token") {
+                        Task { await save(newToken) }
+                    }
+                    .disabled(isSaving || newToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if settings?.githubTokenSet == true {
+                        Button("清除已保存的 Token", role: .destructive) {
+                            Task { await save("") }
+                        }
+                        .disabled(isSaving)
+                    }
+                } header: {
+                    Text("更新 Token")
+                }
+
+                if let message {
+                    Section {
+                        Text(message).zmFont(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("察新设置")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            settings = try await ChaxinClient(baseURL: baseURL).publicSettings()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func save(_ token: String) async {
+        guard !isSaving else { return }
+        isSaving = true
+        message = nil
+        error = nil
+        defer { isSaving = false }
+        do {
+            let result = try await ChaxinClient(baseURL: baseURL)
+                .setGitHubToken(token.trimmingCharacters(in: .whitespacesAndNewlines))
+            newToken = ""
+            if result.verify?.tokenValid == false {
+                error = result.verify?.tokenError ?? "Token 校验失败"
+            } else if let username = result.verify?.username {
+                message = "Token 有效，GitHub 用户：\(username)"
+            } else {
+                message = result.githubTokenSet ? "Token 已保存" : "Token 已清除"
+            }
+            await load()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
         }
     }
 }

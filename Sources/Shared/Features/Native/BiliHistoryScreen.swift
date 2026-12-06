@@ -21,6 +21,7 @@ struct BiliHistoryScreen: View {
     @State private var categories: [BiliMainCategory] = []
     @State private var selectedCategory: String?
     @State private var filteredRecords: [BiliHistoryRecord] = []
+    @State private var selectedRecord: BiliHistoryRecord?
 
     init(
         service: ServiceDefinition,
@@ -131,7 +132,7 @@ struct BiliHistoryScreen: View {
                         .listRowBackground(Color.clear)
                     } else {
                         ForEach(searchResults) { record in
-                            recordRow(record)
+                            recordButton(record)
                         }
                         if searchResults.count < Int(searchTotal) {
                             Button {
@@ -149,7 +150,7 @@ struct BiliHistoryScreen: View {
             } else if !filteredRecords.isEmpty {
                 Section {
                     ForEach(filteredRecords) { record in
-                        recordRow(record)
+                        recordButton(record)
                     }
                 } header: {
                     Text(selectedCategory.map { "「\($0)」的观看记录" } ?? "最近观看")
@@ -172,7 +173,7 @@ struct BiliHistoryScreen: View {
                     Label("搜索、导出与详情", systemImage: "safari")
                 }
             } footer: {
-                Text("原生看板只取小分页，避免报告类大响应；完整历史仍在网页版。")
+                Text("可查看视频详情与删除记录；导出、热门与标题分析仍在网页版。")
             }
         }
         .navigationTitle(service.name)
@@ -202,6 +203,14 @@ struct BiliHistoryScreen: View {
         }
         .onChange(of: model.network.isOnline) { _, online in
             if online { Task { await store.refresh() } }
+        }
+        .sheet(item: $selectedRecord) { record in
+            BiliVideoDetailSheet(record: record, baseURL: baseURL) {
+                selectedRecord = nil
+                filteredRecords.removeAll { $0.id == record.id }
+                searchResults.removeAll { $0.id == record.id }
+                Task { await store.refresh() }
+            }
         }
     }
 
@@ -236,6 +245,15 @@ struct BiliHistoryScreen: View {
         let minutes = (seconds % 3600) / 60
         if hours > 0 { return "\(hours) 小时 \(minutes) 分" }
         return "\(minutes) 分钟"
+    }
+
+    private func recordButton(_ record: BiliHistoryRecord) -> some View {
+        Button {
+            selectedRecord = record
+        } label: {
+            recordRow(record)
+        }
+        .buttonStyle(.plain)
     }
 
     private func recordRow(_ record: BiliHistoryRecord) -> some View {
@@ -341,5 +359,231 @@ struct BiliHistoryScreen: View {
         if let loaded = try? await BiliHistoryClient(baseURL: baseURL).mainCategories() {
             categories = loaded
         }
+    }
+}
+
+// MARK: - 视频详情
+
+private struct BiliVideoDetailSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let record: BiliHistoryRecord
+    let baseURL: URL
+    let onDeleted: () -> Void
+
+    @State private var info: BiliVideoInfo?
+    @State private var isLoading = false
+    @State private var error: String?
+    @State private var confirmDelete = false
+    @State private var isDeleting = false
+    @State private var remark = ""
+    @State private var isSavingRemark = false
+    @State private var remarkNote: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(alignment: .top, spacing: 12) {
+                        cover
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(info?.title ?? record.title)
+                                .zmFont(.headline)
+                            if let author = info?.ownerName ?? record.authorName, !author.isEmpty {
+                                Label(author, systemImage: "person.crop.circle")
+                                    .zmFont(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let watched = record.watchedDate {
+                                Text("观看于 " + watched.formatted(.dateTime.year().month().day().hour().minute()))
+                                    .zmFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let duration = info?.duration ?? record.duration, duration > 0 {
+                                Text("时长 \(duration / 60) 分钟")
+                                    .zmFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                if isLoading {
+                    Section {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在读取详情…").zmFont(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+
+                if let info {
+                    Section("数据") {
+                        if let views = info.statView {
+                            LabeledContent("播放", value: compact(views))
+                        }
+                        if let likes = info.statLike {
+                            LabeledContent("点赞", value: compact(likes))
+                        }
+                    }
+                    if let desc = info.desc, !desc.isEmpty {
+                        Section("简介") {
+                            Text(desc)
+                                .zmFont(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                if let bvid = record.bvid ?? info?.bvid {
+                    Section("备注") {
+                        TextField("写点备注…", text: $remark, axis: .vertical)
+                            .lineLimit(2...5)
+                        HStack {
+                            if let remarkNote {
+                                Text(remarkNote)
+                                    .zmFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(isSavingRemark ? "保存中…" : "保存备注") {
+                                Task { await saveRemark(bvid: bvid) }
+                            }
+                            .disabled(isSavingRemark || record.viewAt == nil)
+                        }
+                    }
+
+                    Section {
+                        if let url = videoURL(bvid: bvid, info: info) {
+                            Link(destination: url) {
+                                Label("在 B 站打开", systemImage: "arrow.up.right.square")
+                            }
+                        }
+                        Button(role: .destructive) {
+                            confirmDelete = true
+                        } label: {
+                            if isDeleting {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label("删除这条观看记录", systemImage: "trash")
+                            }
+                        }
+                        .disabled(isDeleting)
+                    } footer: {
+                        Text("删除是软删除，服务端没有恢复接口；B 站上的视频不会被删除。")
+                    }
+                }
+            }
+            .navigationTitle("视频详情")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .task { await load() }
+            .confirmationDialog("删除这条观看记录？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("删除", role: .destructive) {
+                    Task { await delete() }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("删除后不会出现在拾帧集的浏览记录里，且无法从 App 恢复。")
+            }
+        }
+    }
+
+    private var cover: some View {
+        Group {
+            if let url = coverURL {
+                AsyncImage(url: url) { phase in
+                    if case .success(let image) = phase {
+                        image.resizable().scaledToFill()
+                    } else {
+                        placeholder
+                    }
+                }
+            } else {
+                placeholder
+            }
+        }
+        .frame(width: 104, height: 66)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            Rectangle().fill(.quaternary.opacity(0.35))
+            Image(systemName: "play.rectangle")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var coverURL: URL? {
+        guard let raw = info?.pic ?? record.cover, !raw.isEmpty else { return nil }
+        if raw.hasPrefix("//") { return URL(string: "https:" + raw) }
+        return URL(string: raw)
+    }
+
+    private func load() async {
+        remark = record.remark ?? ""
+        guard let bvid = record.bvid, !bvid.isEmpty else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            info = try await BiliHistoryClient(baseURL: baseURL).videoInfo(bvid: bvid)
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func saveRemark(bvid: String) async {
+        guard let viewAt = record.viewAt, viewAt > 0, !isSavingRemark else { return }
+        isSavingRemark = true
+        remarkNote = nil
+        defer { isSavingRemark = false }
+        do {
+            try await BiliHistoryClient(baseURL: baseURL).updateRemark(
+                bvid: bvid,
+                viewAt: viewAt,
+                remark: remark.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            remarkNote = "已保存"
+        } catch {
+            remarkNote = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func delete() async {
+        guard let bvid = record.bvid, !bvid.isEmpty, !isDeleting else { return }
+        isDeleting = true
+        defer { isDeleting = false }
+        do {
+            try await BiliHistoryClient(baseURL: baseURL).deleteHistory(bvids: [bvid])
+            onDeleted()
+            dismiss()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func videoURL(bvid: String, info: BiliVideoInfo?) -> URL? {
+        if let raw = info?.originalURL, let url = URL(string: raw) { return url }
+        return URL(string: "https://www.bilibili.com/video/\(bvid)")
+    }
+
+    private func compact(_ value: Int64) -> String {
+        if value >= 10_000 {
+            return String(format: "%.1f 万", Double(value) / 10_000)
+        }
+        return "\(value)"
     }
 }

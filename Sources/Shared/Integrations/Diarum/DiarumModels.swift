@@ -5,10 +5,19 @@ struct DiarumDiary: Codable, Hashable, Sendable, Identifiable {
     var date: String
     var content: String?
     var mood: Int?
+    /// 情绪细分（“开心/平静…”），服务端键为 `mood_states`。
+    var moodStates: [String]?
+    /// 生活场景（“工作/家人…”）。
+    var scenarios: [String]?
     var tags: [String]?
     var exists: Bool?
     /// 服务端最后修改时间。编辑时用它判断「这一天在别处改过没有」。
     var updated: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, date, content, mood, scenarios, tags, exists, updated
+        case moodStates = "mood_states"
+    }
 
     var identity: String { id ?? date }
     var hasContent: Bool {
@@ -45,4 +54,22 @@ struct DiarumSnapshot: Codable, Sendable {
     var today: DiarumDiary?
     var recent: [DiarumDiary]
     var stats: DiarumStats?
+}
+
+/// 吾身的媒体文件。`diary` 是引用它的日记 id 列表。
+struct DiarumMedia: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var file: String
+    var name: String?
+    var alt: String?
+    var diary: [String]?
+    var created: String?
+}
+
+struct DiarumMediaPage: Codable, Sendable {
+    var page: Int?
+    var perPage: Int?
+    var totalItems: Int?
+    var totalPages: Int?
+    var items: [DiarumMedia]
 }

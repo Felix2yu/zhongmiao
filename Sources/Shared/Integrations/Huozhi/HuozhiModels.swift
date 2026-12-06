@@ -179,6 +179,38 @@ struct HuozhiTag: Codable, Hashable, Sendable, Identifiable {
     var color: String?
 }
 
+struct HuozhiBudget: Codable, Hashable, Sendable, Identifiable {
+    var id: Int
+    var bookId: Int?
+    var periodType: String?
+    var categoryId: Int?
+    var amount: Double
+    var usedAmount: Double
+    var remaining: Double?
+    var usageRate: Double?
+    var isOverBudget: Bool?
+    var dailyBudget: Double?
+    var startDate: String?
+    var endDate: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, amount, remaining
+        case bookId = "book_id"
+        case periodType = "period_type"
+        case categoryId = "category_id"
+        case usedAmount = "used_amount"
+        case usageRate = "usage_rate"
+        case isOverBudget = "is_over_budget"
+        case dailyBudget = "daily_budget"
+        case startDate = "start_date"
+        case endDate = "end_date"
+    }
+
+    var progress: Double {
+        min(max(usageRate ?? (amount > 0 ? usedAmount / amount : 0), 0), 1)
+    }
+}
+
 struct HuozhiTransaction: Codable, Hashable, Sendable, Identifiable {
     var id: Int
     var type: String
@@ -259,6 +291,8 @@ struct HuozhiSnapshot: Codable, Sendable {
     var assets: HuozhiAssetOverview?
     var creditCards: [HuozhiCreditCard]
     var transactions: HuozhiTransactionPage
+    /// 预算列表。旧缓存没有这个键，必须可选。
+    var budgets: [HuozhiBudget]?
 }
 
 enum HuozhiDate {

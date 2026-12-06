@@ -50,6 +50,30 @@ struct QbhiveClient: Sendable {
         try await http.send("/torrents/\(hash)/action", method: "POST", body: body)
     }
 
+    /// 单任务上传限速（KB/s，0 = 不限速）。蜂巢只开放了上传限速接口。
+    func setUploadLimit(hash: String, kb: Int) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["uploadLimit": kb])
+        try await http.send("/torrents/\(hash)/limit", method: "POST", body: body)
+    }
+
+    /// 通过 magnet / http(s) 链接新增任务，可换行分隔多个。
+    func addTorrent(
+        urls: String,
+        savePath: String,
+        category: String,
+        tags: String,
+        stopped: Bool
+    ) async throws {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "urls": urls,
+            "save_path": savePath,
+            "category": category,
+            "tags": tags,
+            "stopped": stopped
+        ])
+        try await http.send("/torrents/add", method: "POST", body: body, timeout: 60)
+    }
+
     private struct ActionBody: Encodable {
         let action: String
     }

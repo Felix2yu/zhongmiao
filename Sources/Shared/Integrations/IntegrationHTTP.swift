@@ -1,4 +1,7 @@
+import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import ZhongmiaoCore
 
 /// 原生接入的 HTTP 层。只负责拼地址、带凭据、判状态、转错误；
@@ -160,6 +163,41 @@ struct IntegrationHTTP: Sendable {
         )
     }
 
+    /// multipart/form-data 上传。只支持单文件 + 若干文本字段，足够覆盖各应用的图片上传。
+    func multipart(
+        _ path: String,
+        fields: [String: String] = [:],
+        fileField: String,
+        fileName: String,
+        mimeType: String,
+        fileData: Data,
+        method: String = "POST",
+        timeout: TimeInterval = 60
+    ) async throws -> Data {
+        let boundary = "Zhongmiao-\(UUID().uuidString)"
+        var body = Data()
+        func append(_ text: String) {
+            body.append(Data(text.utf8))
+        }
+        for (key, value) in fields {
+            append("--\(boundary)\r\n")
+            append("Content-Disposition: form-data; name=\"\(key)\"\r\n\r\n")
+            append("\(value)\r\n")
+        }
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"\(fileField)\"; filename=\"\(fileName)\"\r\n")
+        append("Content-Type: \(mimeType)\r\n\r\n")
+        body.append(fileData)
+        append("\r\n--\(boundary)--\r\n")
+        return try await data(
+            path,
+            method: method,
+            body: body,
+            contentType: "multipart/form-data; boundary=\(boundary)",
+            timeout: timeout
+        )
+    }
+
     private func validate(response: HTTPURLResponse, data: Data) throws {
         let status = response.statusCode
         switch status {
@@ -206,5 +244,36 @@ struct IntegrationHTTP: Sendable {
             urlComponents.queryItems = query
         }
         return urlComponents.url
+    }
+}
+
+/// 把选中的照片统一转成 JPEG，避免 HEIC / AVIF 原样上传后网页端显示不出来。
+enum ImageTranscoder {
+
+    static func jpegData(from data: Data, maxPixelSize: Int = 2048, quality: Double = 0.85) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            output,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else { return nil }
+        CGImageDestinationAddImage(
+            destination,
+            image,
+            [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary
+        )
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
     }
 }

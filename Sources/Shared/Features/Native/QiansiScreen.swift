@@ -17,6 +17,8 @@ struct QiansiScreen: View {
     @State private var showEventSheet = false
     /// 要编辑的纪念日。
     @State private var editTarget: QiansiEditTarget?
+    /// 要编辑的联系人。
+    @State private var personEditor: QiansiPerson?
     /// 待确认归档的条目。
     @State private var archiveTarget: QiansiArchiveTarget?
     /// 要滚动过去的议程项 id。
@@ -137,6 +139,9 @@ struct QiansiScreen: View {
             if let original = store.anniversary(id: target.rawID) {
                 QiansiEditAnniversarySheet(store: store, original: original)
             }
+        }
+        .sheet(item: $personEditor) { person in
+            QiansiPersonEditorSheet(store: store, original: person)
         }
         .confirmationDialog(
             archiveTarget.map { "归档「\($0.title)」？" } ?? "归档",
@@ -306,6 +311,9 @@ struct QiansiScreen: View {
                             withAnimation(.easeInOut(duration: 0.15)) {
                                 store.expandedID = store.expandedID == person.id ? nil : person.id
                             }
+                        },
+                        onEdit: {
+                            personEditor = person
                         }
                     )
                 }
@@ -426,6 +434,7 @@ private struct QiansiPersonRow: View {
     let person: QiansiPerson
     let expanded: Bool
     let onToggle: () -> Void
+    let onEdit: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -495,6 +504,12 @@ private struct QiansiPersonRow: View {
                             .foregroundStyle(.tertiary)
                             .lineLimit(3)
                     }
+                    Button(action: onEdit) {
+                        Label("编辑联系人", systemImage: "square.and.pencil")
+                            .zmFont(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
                 }
                 .padding(.leading, 34)
                 .transition(.opacity)
@@ -878,5 +893,157 @@ private struct QiansiEventSheet: View {
         } else {
             error = store.error ?? "保存失败"
         }
+    }
+}
+
+// MARK: - 联系人编辑
+
+private struct QiansiPersonEditorSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let store: QiansiModel
+    let original: QiansiPerson
+
+    @State private var name: String
+    @State private var nickname: String
+    @State private var phone: String
+    @State private var wechat: String
+    @State private var location: String
+    @State private var notes: String
+    @State private var gender: String
+    @State private var grade: Int
+    @State private var hasBirthday: Bool
+    @State private var birthday: Date
+    @State private var birthdayIsLunar: Bool
+    @State private var isSaving = false
+    @State private var error: String?
+
+    init(store: QiansiModel, original: QiansiPerson) {
+        self.store = store
+        self.original = original
+        _name = State(initialValue: original.name)
+        _nickname = State(initialValue: original.nickname ?? "")
+        _phone = State(initialValue: original.phone ?? "")
+        _wechat = State(initialValue: original.wechat ?? "")
+        _location = State(initialValue: original.location ?? "")
+        _notes = State(initialValue: original.notes ?? "")
+        _gender = State(initialValue: original.gender ?? "")
+        _grade = State(initialValue: original.grade ?? 0)
+        let parsed = Self.parseDay(original.birthday)
+        _hasBirthday = State(initialValue: parsed != nil)
+        _birthday = State(initialValue: parsed ?? .now)
+        _birthdayIsLunar = State(initialValue: original.birthdayIsLunar ?? false)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("姓名", text: $name)
+                        .zmPlainTextInput()
+                    TextField("昵称", text: $nickname)
+                        .zmPlainTextInput()
+                    Picker("性别", selection: $gender) {
+                        Text("未填").tag("")
+                        Text("男").tag("M")
+                        Text("女").tag("F")
+                    }
+                }
+
+                Section("联系方式") {
+                    TextField("电话", text: $phone)
+                        #if os(iOS)
+                        .keyboardType(.phonePad)
+                        #endif
+                    TextField("微信", text: $wechat)
+                        .zmPlainTextInput()
+                    TextField("所在地", text: $location)
+                        .zmPlainTextInput()
+                }
+
+                Section("生日与关系") {
+                    Toggle("记录生日", isOn: $hasBirthday)
+                    if hasBirthday {
+                        DatePicker("生日", selection: $birthday, displayedComponents: .date)
+                        Toggle("农历", isOn: $birthdayIsLunar)
+                    }
+                    Picker("亲密等级", selection: $grade) {
+                        Text("未分级").tag(0)
+                        Text("点头之交").tag(1)
+                        Text("认识").tag(2)
+                        Text("常联系").tag(3)
+                        Text("好友").tag(4)
+                        Text("至交").tag(5)
+                    }
+                }
+
+                Section("备注") {
+                    TextField("备注", text: $notes, axis: .vertical)
+                        .lineLimit(2...6)
+                }
+
+                if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("编辑联系人")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中…" : "保存") {
+                        Task { await save() }
+                    }
+                    .disabled(isSaving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func save() async {
+        guard !isSaving else { return }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+
+        var updated = original
+        updated.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.nickname = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.phone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.wechat = wechat.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.location = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.gender = gender
+        updated.grade = grade
+        updated.birthday = hasBirthday ? Self.dayString(birthday) : ""
+        updated.birthdayIsLunar = hasBirthday && birthdayIsLunar
+
+        if let message = await store.updatePerson(updated) {
+            error = message
+        } else {
+            dismiss()
+        }
+    }
+
+    private static func parseDay(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.date(from: raw)
+    }
+
+    private static func dayString(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
     }
 }

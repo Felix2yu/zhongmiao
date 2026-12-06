@@ -144,8 +144,10 @@ extension Show {
     /// 冲突时以幕间 API 为准：它带座位与演出时长，日历事件只有标题和地点。
     /// 补字段采用「谁有谁填」，避免用 nil 覆盖掉对方已有的值。
     public func absorbing(_ other: Show) -> Show {
-        // API 数据更全，作为合并基准；`self` 里独有的字段再补回去。
-        let base = other.source == .mujian && source != .mujian ? other : self
+        // 新到的幕间 API 数据永远是最新版，作为合并基准；日历数据只补 API 缺的字段。
+        // 注意不能只判「一源一日历」：同一条记录重复刷新时若以旧缓存为基准，
+        // coverURL、座位、时长等新增/变更字段会被永久丢弃。
+        let base = other.source == .mujian ? other : self
         let fallback = base.id == other.id ? self : other
 
         return Show(

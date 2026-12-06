@@ -13,6 +13,7 @@ struct NtfyScreen: View {
     @State private var store: NtfyModel
     @State private var showCredential = false
     @State private var browserTarget: BrowserTarget?
+    @State private var showComposer = false
 
     init(
         service: ServiceDefinition,
@@ -85,7 +86,7 @@ struct NtfyScreen: View {
                     Label("发布消息与账户设置", systemImage: "safari")
                 }
             } footer: {
-                Text("原生只读浏览、搜索、标记已读与删除；发布消息仍在网页版。")
+                Text("发布消息、浏览、搜索、标记已读与删除都可在原生完成；账户与 ACL 仍在网页版。")
             }
         }
         .onChange(of: store.expandedID) { _, newValue in
@@ -101,6 +102,14 @@ struct NtfyScreen: View {
         #endif
         .searchable(text: $store.query, prompt: "搜索 ntfy 消息")
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showComposer = true
+                } label: {
+                    Image(systemName: "paperplane")
+                }
+                .accessibilityLabel("发布消息")
+            }
             ToolbarItem(placement: .primaryAction) {
                 IntegrationScreenMenu(service: service, definition: definition) {
                     Task { await store.refresh() }
@@ -125,6 +134,14 @@ struct NtfyScreen: View {
         }
         .sheet(isPresented: $showCredential) {
             CredentialSheet(definition: definition, service: service)
+        }
+        .sheet(isPresented: $showComposer) {
+            NtfyComposeView(
+                topics: store.topics,
+                selectedTopic: store.selectedTopic
+            ) { topic, title, message, priority in
+                await store.publish(topic: topic, title: title, message: message, priority: priority)
+            }
         }
         .inAppBrowser($browserTarget)
     }
@@ -217,5 +234,96 @@ struct NtfyScreen: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+// MARK: - 发布
+
+private struct NtfyComposeView: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let topics: [String]
+    let onSubmit: (String, String, String, Int) async -> String?
+
+    @State private var topic: String
+    @State private var title = ""
+    @State private var message = ""
+    @State private var priority = 3
+    @State private var isSending = false
+    @State private var error: String?
+
+    init(
+        topics: [String],
+        selectedTopic: String?,
+        onSubmit: @escaping (String, String, String, Int) async -> String?
+    ) {
+        self.topics = topics
+        self.onSubmit = onSubmit
+        _topic = State(initialValue: selectedTopic ?? topics.first ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("主题", selection: $topic) {
+                        ForEach(topics, id: \.self) { name in
+                            Text(name).tag(name)
+                        }
+                    }
+                    TextField("标题（可选）", text: $title)
+                        .zmPlainTextInput()
+                }
+
+                Section("内容") {
+                    TextField("消息正文", text: $message, axis: .vertical)
+                        .lineLimit(4...10)
+                }
+
+                Section {
+                    Picker("优先级", selection: $priority) {
+                        Text("默认").tag(3)
+                        Text("高").tag(4)
+                        Text("紧急").tag(5)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("发布消息")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSending ? "发送中…" : "发送") {
+                        Task { await send() }
+                    }
+                    .disabled(isSending || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func send() async {
+        guard !isSending else { return }
+        isSending = true
+        error = nil
+        defer { isSending = false }
+        let failure = await onSubmit(topic, title, message, priority)
+        if let failure {
+            error = failure
+        } else {
+            dismiss()
+        }
     }
 }
