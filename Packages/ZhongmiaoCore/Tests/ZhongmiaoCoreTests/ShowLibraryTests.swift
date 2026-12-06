@@ -91,6 +91,22 @@ struct ShowLibraryTests {
         #expect(merged.coverURL == cover)
     }
 
+    @Test("已有幕间记录再次刷新时补上封面与新座位")
+    func mergeRefreshesCachedAPIShow() {
+        // 覆盖「后台补了 coverUrl、本地缓存却永远不更新」的回归：
+        // 同一 id 的旧记录没有封面，新一次 /upcoming 返回了封面与新座位。
+        var library = ShowLibrary(items: [make(id: "rec-1", startsIn: 3600, source: .mujian)])
+        let cover = URL(string: "https://mujian.example.com/uploads/covers/rec-1.webp")
+
+        library.merge([
+            make(id: "rec-1", startsIn: 3600, seat: "5排2座", coverURL: cover, source: .mujian)
+        ])
+
+        let merged = library.items[0]
+        #expect(merged.coverURL == cover)
+        #expect(merged.seat == "5排2座")
+    }
+
     @Test("合并后按开演时间升序")
     func mergeSortsByStart() {
         var library = ShowLibrary()

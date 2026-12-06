@@ -185,6 +185,21 @@ func keepsAbsoluteCoverURL() throws {
     #expect(show.coverURL?.absoluteString == "https://cdn.example.com/poster.jpg")
 }
 
+@Test("子路径模式下封面保留应用路径前缀")
+func resolvesCoverURLUnderPathMode() {
+    let base = URL(string: "https://example.com/mujian")!
+    let resolved = MujianCoverURL.resolve("/uploads/covers/poster.webp", baseURL: base)
+    #expect(resolved?.absoluteString == "https://example.com/mujian/uploads/covers/poster.webp")
+}
+
+@Test("封面解析拒绝 data URI，并保留已转义路径")
+func coverURLRejectsDataURIAndKeepsEscaping() {
+    #expect(MujianCoverURL.resolve("data:image/jpeg;base64,AAAA", baseURL: URL(string: "https://m.example.com")!) == nil)
+    let base = URL(string: "https://m.example.com/")!
+    let resolved = MujianCoverURL.resolve("/uploads/covers/%E6%B5%B7%E6%8A%A5.webp", baseURL: base)
+    #expect(resolved?.absoluteString == "https://m.example.com/uploads/covers/%E6%B5%B7%E6%8A%A5.webp")
+}
+
 @Test("旧版幕间不返回 coverUrl 时封面为空")
 func missingCoverURLIsNil() throws {
     let json = Data(#"{"items":[{"id":"f3","name":"牡丹亭","date":1800000000}]}"#.utf8)
