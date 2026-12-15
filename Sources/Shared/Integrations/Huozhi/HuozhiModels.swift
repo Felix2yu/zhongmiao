@@ -192,6 +192,8 @@ struct HuozhiBudget: Codable, Hashable, Sendable, Identifiable {
     var dailyBudget: Double?
     var startDate: String?
     var endDate: String?
+    var alertRate: Double?
+    var rollOver: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, amount, remaining
@@ -204,10 +206,53 @@ struct HuozhiBudget: Codable, Hashable, Sendable, Identifiable {
         case dailyBudget = "daily_budget"
         case startDate = "start_date"
         case endDate = "end_date"
+        case alertRate = "alert_rate"
+        case rollOver = "roll_over"
     }
 
     var progress: Double {
         min(max(usageRate ?? (amount > 0 ? usedAmount / amount : 0), 0), 1)
+    }
+}
+
+/// 新建预算。金额以「元」提交。
+struct HuozhiBudgetCreate: Encodable, Sendable {
+    var bookID: Int
+    var periodType: String
+    var categoryID: Int
+    var amount: Double
+    var startDate: String?
+    var endDate: String?
+
+    enum CodingKeys: String, CodingKey {
+        case amount
+        case bookID = "book_id"
+        case periodType = "period_type"
+        case categoryID = "category_id"
+        case startDate = "start_date"
+        case endDate = "end_date"
+    }
+}
+
+/// 更新预算。未赋值字段不提交，后端保持原值。
+struct HuozhiBudgetPatch: Encodable, Sendable {
+    var periodType: String?
+    var categoryID: Int?
+    var amount: Double?
+    var startDate: String?
+    var endDate: String?
+
+    enum CodingKeys: String, CodingKey {
+        case amount
+        case periodType = "period_type"
+        case categoryID = "category_id"
+        case startDate = "start_date"
+        case endDate = "end_date"
+    }
+
+    var hasChanges: Bool {
+        periodType != nil || categoryID != nil || amount != nil
+            || startDate != nil || endDate != nil
     }
 }
 
@@ -279,6 +324,162 @@ struct HuozhiPeriodSummary: Codable, Hashable, Sendable {
 struct HuozhiTransactionPage: Codable, Hashable, Sendable {
     var grouped: [HuozhiDayGroup]
     var summary: HuozhiPeriodSummary?
+    /// 分页元信息。旧缓存没有这些键，必须可选。
+    var page: Int?
+    var pageSize: Int?
+    var total: Int?
+
+    var transactionCount: Int {
+        grouped.reduce(0) { $0 + $1.transactions.count }
+    }
+}
+
+/// 流水列表的筛选条件。空条件表示"全部流水"。
+struct HuozhiTransactionFilter: Equatable, Sendable {
+    var keyword: String = ""
+    var type: String?
+    var accountID: Int?
+    var categoryID: Int?
+    var startDate: Date?
+    var endDate: Date?
+
+    var normalizedKeyword: String {
+        keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var isActive: Bool {
+        !normalizedKeyword.isEmpty
+            || type != nil
+            || accountID != nil
+            || categoryID != nil
+            || startDate != nil
+            || endDate != nil
+    }
+
+    var activeCount: Int {
+        var count = 0
+        if !normalizedKeyword.isEmpty { count += 1 }
+        if type != nil { count += 1 }
+        if accountID != nil { count += 1 }
+        if categoryID != nil { count += 1 }
+        if startDate != nil || endDate != nil { count += 1 }
+        return count
+    }
+}
+
+/// 单条流水的局部更新。未赋值的字段不提交，后端保持原值。
+struct HuozhiTransactionPatch: Encodable, Sendable {
+    var amount: Double?
+    var categoryID: Int?
+    var accountID: Int?
+    var txDate: String?
+    var description: String?
+    var remark: String?
+
+    enum CodingKeys: String, CodingKey {
+        case amount
+        case categoryID = "category_id"
+        case accountID = "account_id"
+        case txDate = "tx_date"
+        case description
+        case remark
+    }
+
+    var hasChanges: Bool {
+        amount != nil
+            || categoryID != nil
+            || accountID != nil
+            || txDate != nil
+            || description != nil
+            || remark != nil
+    }
+}
+
+/// 收支统计。后端 `GET /statistics` 的 `data` 字段。
+struct HuozhiStatistics: Codable, Hashable, Sendable {
+
+    struct Range: Codable, Hashable, Sendable {
+        var start: String?
+        var end: String?
+        var days: Int?
+    }
+
+    struct Summary: Codable, Hashable, Sendable {
+        var totalIncome: Double?
+        var totalExpense: Double?
+        var net: Double?
+        var incomeCount: Int?
+        var expenseCount: Int?
+        var transactionCount: Int?
+        var avgDailyExpense: Double?
+        var avgDailyIncome: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case net
+            case totalIncome = "total_income"
+            case totalExpense = "total_expense"
+            case incomeCount = "income_count"
+            case expenseCount = "expense_count"
+            case transactionCount = "transaction_count"
+            case avgDailyExpense = "avg_daily_expense"
+            case avgDailyIncome = "avg_daily_income"
+        }
+    }
+
+    struct CategoryRank: Codable, Hashable, Sendable, Identifiable {
+        var id: Int
+        var name: String
+        var icon: String?
+        var color: String?
+        var kind: String?
+        var amount: Double
+        var count: Int?
+        var percent: Double?
+        var parentId: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, icon, color, kind, amount, count, percent
+            case parentId = "parent_id"
+        }
+    }
+
+    struct TrendPoint: Codable, Hashable, Sendable, Identifiable {
+        var date: String
+        var income: Double?
+        var expense: Double?
+        var net: Double?
+
+        var id: String { date }
+    }
+
+    var range: Range?
+    var summary: Summary?
+    var byCategoryExpense: [CategoryRank]?
+    var byCategoryIncome: [CategoryRank]?
+    var trend: [TrendPoint]?
+
+    enum CodingKeys: String, CodingKey {
+        case range, summary, trend
+        case byCategoryExpense = "by_category_expense"
+        case byCategoryIncome = "by_category_income"
+    }
+}
+
+/// 资产时间线上的一个月份。
+struct HuozhiAssetTimelinePoint: Codable, Hashable, Sendable, Identifiable {
+    var month: String
+    var totalAsset: Double?
+    var totalDebt: Double?
+    var netAsset: Double?
+
+    var id: String { month }
+
+    enum CodingKeys: String, CodingKey {
+        case month
+        case totalAsset = "total_asset"
+        case totalDebt = "total_debt"
+        case netAsset = "net_asset"
+    }
 }
 
 struct HuozhiSnapshot: Codable, Sendable {
@@ -320,6 +521,26 @@ enum HuozhiDate {
         Decimal(string: String(format: "%.2f", amount), locale: Locale(identifier: "en_US_POSIX")) ?? 0
     }
 
+    /// 解析流水里的 `tx_date`（可能带时区、也可能只有日期）。
+    static func date(from raw: String) -> Date? {
+        fractionalFormatter.date(from: raw)
+            ?? plainFormatter.date(from: raw)
+            ?? dateOnlyFormatter.date(from: raw)
+    }
+
+    /// 查询参数用的本地日期（`yyyy-MM-dd`）。
+    static func dayString(_ date: Date) -> String {
+        queryDateFormatter.string(from: date)
+    }
+
+    nonisolated(unsafe) private static let queryDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
     nonisolated(unsafe) private static let fractionalFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -335,7 +556,8 @@ enum HuozhiDate {
     private static let dateOnlyFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        // 纯日期按「本地这一天」解释，避免编辑日期时区偏移一天。
+        formatter.timeZone = .current
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter
     }()

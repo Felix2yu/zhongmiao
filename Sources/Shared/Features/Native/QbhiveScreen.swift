@@ -12,6 +12,7 @@ struct QbhiveScreen: View {
     @State private var store: QbhiveModel
     @State private var showCredential = false
     @State private var showAddTorrent = false
+    @State private var detailTorrent: QbhiveTorrent?
 
     init(
         service: ServiceDefinition,
@@ -32,13 +33,27 @@ struct QbhiveScreen: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
             }
 
+            if !store.center.drafts(for: "qbhive").isEmpty {
+                Section {
+                    IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "qbhive")) {
+                        Task {
+                            await store.center.flushOfflineDrafts()
+                            await store.refresh()
+                        }
+                    }
+                } footer: {
+                    Text("离线期间添加的下载先存在本机，联网后自动提交。")
+                }
+            }
+
             if let state = bannerState {
                 Section {
                     IntegrationStatusBanner(
                         state: state,
                         error: store.error ?? store.center.lastErrors["qbhive"],
                         onConfigure: { showCredential = true },
-                        onRetry: { Task { await store.refresh() } }
+                        onRetry: { Task { await store.refresh() } },
+                        isOffline: !model.network.isOnline
                     )
                     .listRowInsets(EdgeInsets())
                 }
@@ -52,6 +67,33 @@ struct QbhiveScreen: View {
             Section {
                 chips
                     .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+
+                HStack(spacing: 10) {
+                    Picker("排序", selection: Binding(
+                        get: { store.sort },
+                        set: { newValue in
+                            store.sort = newValue
+                            Task { await store.refresh() }
+                        }
+                    )) {
+                        ForEach(QbhiveModel.Sort.allCases) { item in
+                            Text(item.title).tag(item)
+                        }
+                    }
+                    .pickerStyle(.menu)
+
+                    Button {
+                        store.sortAscending.toggle()
+                        Task { await store.refresh() }
+                    } label: {
+                        Label(
+                            store.sortAscending ? "升序" : "降序",
+                            systemImage: store.sortAscending ? "arrow.up" : "arrow.down"
+                        )
+                        .zmFont(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                }
             }
 
             if store.torrents.isEmpty {
@@ -101,15 +143,22 @@ struct QbhiveScreen: View {
 
             Section {
                 NavigationLink {
+                    QbhiveLimiterView(store: store)
+                } label: {
+                    Label("全局限速", systemImage: "speedometer")
+                }
+
+                NavigationLink {
                     ServiceScreen(service: service, initialURL: baseURL)
                 } label: {
-                    Label("删除种子与高级设置", systemImage: "safari")
+                    Label("高级设置与文件管理", systemImage: "safari")
                 }
             } footer: {
-                Text("原生支持添加下载、暂停/继续、校验与单任务上传限速；删除文件、RSS 编辑、文件管理仍在网页版。")
+                Text("原生支持添加下载、暂停/继续、校验、删除任务、单任务与全局限速、排序与种子详情；文件列表、RSS 编辑与文件管理仍在网页版。")
             }
         }
         .navigationTitle(service.name)
+        .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -133,10 +182,15 @@ struct QbhiveScreen: View {
         }
         .task {
             await store.loadCache()
-            await store.refreshIfNeeded()
+            if model.network.isOnline {
+                await store.refreshIfNeeded()
+            }
         }
         .refreshWhenIntegrationReady(center: store.center, serviceID: "qbhive") {
-            Task { await store.refresh() }
+            Task {
+                guard model.network.isOnline else { return }
+                await store.refresh()
+            }
         }
         .onChange(of: model.network.isOnline) { _, online in
             if online { Task { await store.refresh() } }
@@ -151,8 +205,19 @@ struct QbhiveScreen: View {
                     savePath: savePath,
                     category: category,
                     tags: tags,
-                    stopped: stopped
+                    stopped: stopped,
+                    isOffline: !model.network.isOnline
                 )
+            }
+        }
+        .sheet(item: $detailTorrent) { torrent in
+            QbhiveTorrentDetailView(
+                torrent: torrent,
+                baseURL: baseURL,
+                center: store.center
+            ) {
+                detailTorrent = nil
+                Task { await store.refresh() }
             }
         }
     }
@@ -288,6 +353,11 @@ struct QbhiveScreen: View {
                         actionButton("暂停", action: "pause", torrent: torrent)
                     }
                     actionButton("校验", action: "recheck", torrent: torrent)
+                    Button("详情") {
+                        detailTorrent = torrent
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     Menu("限速") {
                         Button("不限速") {
                             Task { await store.setUploadLimit(0, on: torrent) }
@@ -408,6 +478,407 @@ private struct QbhiveAddTorrentSheet: View {
             error = message
         } else {
             dismiss()
+        }
+    }
+}
+
+// MARK: - 种子详情
+
+/// 单个种子的详情。字段全部来自列表接口，限速单独读取；文件列表蜂巢未开放，仍走网页版。
+private struct QbhiveTorrentDetailView: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let torrent: QbhiveTorrent
+    let baseURL: URL
+    let center: IntegrationCenter
+    let onDeleted: () -> Void
+
+    @State private var limitText = ""
+    @State private var isLoadingLimit = true
+    @State private var isSavingLimit = false
+    @State private var limitError: String?
+    @State private var copied = false
+    @State private var showDeleteConfirm = false
+    @State private var deleteFiles = false
+    @State private var isDeleting = false
+    @State private var deleteError: String?
+
+    private var client: QbhiveClient {
+        QbhiveClient(baseURL: baseURL, token: center.credential(for: "qbhive")?.bearer ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(torrent.name)
+                        .zmFont(.headline)
+                    ProgressView(value: min(max(torrent.progress ?? 0, 0), 1))
+                        .tint(torrent.isErrored ? .red : (torrent.isSeeding ? .green : .accentColor))
+                    LabeledContent("进度", value: "\(Int((torrent.progress ?? 0) * 100))%")
+                    LabeledContent("状态", value: torrent.state ?? "未知")
+                    if let size = torrent.size {
+                        LabeledContent("大小", value: formatBytes(size))
+                    }
+                    if let downloaded = torrent.downloaded {
+                        LabeledContent("已下载", value: formatBytes(downloaded))
+                    }
+                    if let uploaded = torrent.uploaded {
+                        LabeledContent("已上传", value: formatBytes(uploaded))
+                    }
+                    if let ratio = torrent.ratio {
+                        LabeledContent("分享率", value: String(format: "%.2f", ratio))
+                    }
+                    if let down = torrent.dlspeed, down > 0 {
+                        LabeledContent("下载速度", value: bytesPerSecond(down))
+                    }
+                    if let up = torrent.upspeed, up > 0 {
+                        LabeledContent("上传速度", value: bytesPerSecond(up))
+                    }
+                    LabeledContent(
+                        "连接",
+                        value: "种子 \(torrent.numSeeds ?? 0) · 用户 \(torrent.numLeechs ?? 0)"
+                    )
+                } header: {
+                    Text("概览")
+                }
+
+                Section("路径") {
+                    pathRow("保存路径", value: torrent.savePath)
+                    pathRow("内容路径", value: torrent.contentPath)
+                }
+
+                Section("分类与标签") {
+                    LabeledContent("分类", value: (torrent.category?.isEmpty == false) ? torrent.category! : "未设置")
+                    LabeledContent("标签", value: (torrent.tags?.isEmpty == false) ? torrent.tags! : "未设置")
+                }
+
+                Section {
+                    HStack(spacing: 8) {
+                        TextField("KB/s，0 表示不限速", text: $limitText)
+                            #if os(iOS)
+                            .keyboardType(.numberPad)
+                            #endif
+                            .zmPlainTextInput()
+                        Button(isSavingLimit ? "保存中…" : "保存") {
+                            Task { await saveLimit() }
+                        }
+                        .disabled(isSavingLimit || isLoadingLimit)
+                    }
+                    Button("不限速") {
+                        Task { await saveLimit(kb: 0) }
+                    }
+                    .disabled(isSavingLimit || isLoadingLimit)
+
+                    if let limitError {
+                        Text(limitError)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("上传限速")
+                } footer: {
+                    Text(isLoadingLimit ? "正在读取当前限速…" : "只影响这一个种子；保存后立即生效。")
+                }
+
+                Section {
+                    if let added = date(from: torrent.addedOn) {
+                        LabeledContent("添加时间", value: added.formatted(.dateTime.year().month().day().hour().minute()))
+                    }
+                    if let completed = date(from: torrent.completionOn) {
+                        LabeledContent("完成时间", value: completed.formatted(.dateTime.year().month().day().hour().minute()))
+                    }
+                    if let activity = date(from: torrent.lastActivity) {
+                        LabeledContent("最近活动", value: activity.formatted(.dateTime.month().day().hour().minute()))
+                    }
+                } header: {
+                    Text("时间")
+                }
+
+                Section {
+                    if let tracker = torrent.tracker, !tracker.isEmpty {
+                        Text(tracker)
+                            .zmFont(.caption2, design: .monospaced)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    if let magnet = torrent.magnet {
+                        Button {
+                            Pasteboard.copy(magnet)
+                            copied = true
+                        } label: {
+                            Label(copied ? "磁力链接已复制" : "复制磁力链接", systemImage: copied ? "checkmark" : "link")
+                        }
+                    }
+                } header: {
+                    Text("链接")
+                } footer: {
+                    Text("文件列表仍在网页版。")
+                }
+
+                Section {
+                    Toggle("同时删除磁盘文件", isOn: $deleteFiles)
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        HStack {
+                            if isDeleting { ProgressView().controlSize(.small) }
+                            Text(isDeleting ? "正在删除…" : "删除任务")
+                        }
+                    }
+                    .disabled(isDeleting)
+                    if let deleteError {
+                        Text(deleteError)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("删除")
+                } footer: {
+                    Text("删除任务会从 qBittorrent 移除；勾选「同时删除磁盘文件」后不可恢复。")
+                }
+            }
+            .navigationTitle("种子详情")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .task {
+                await loadLimit()
+            }
+            .confirmationDialog(
+                "确认删除任务？",
+                isPresented: $showDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button(deleteFiles ? "删除任务与文件" : "删除任务", role: .destructive) {
+                    Task { await delete() }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text(deleteFiles ? "任务和磁盘文件都会被删除，无法恢复。" : "任务会被移除，磁盘文件保留。")
+            }
+        }
+    }
+
+    private func delete() async {
+        isDeleting = true
+        deleteError = nil
+        defer { isDeleting = false }
+        do {
+            try await client.deleteTorrent(hash: torrent.hash, deleteFiles: deleteFiles)
+            onDeleted()
+            dismiss()
+        } catch {
+            deleteError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func pathRow(_ title: String, value: String?) -> some View {
+        Group {
+            if let value, !value.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .zmFont(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(value)
+                        .zmFont(.caption, design: .monospaced)
+                        .textSelection(.enabled)
+                }
+            } else {
+                LabeledContent(title, value: "未提供")
+            }
+        }
+    }
+
+    private func date(from seconds: Int64?) -> Date? {
+        guard let seconds, seconds > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(seconds))
+    }
+
+    private func loadLimit() async {
+        isLoadingLimit = true
+        defer { isLoadingLimit = false }
+        do {
+            let kb = try await client.uploadLimit(hash: torrent.hash)
+            limitText = String(kb)
+        } catch {
+            limitError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func saveLimit(kb override: Int? = nil) async {
+        guard !isSavingLimit else { return }
+        let kb = override ?? Int(limitText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        isSavingLimit = true
+        limitError = nil
+        defer { isSavingLimit = false }
+        do {
+            try await client.setUploadLimit(hash: torrent.hash, kb: max(0, kb))
+            limitText = String(max(0, kb))
+        } catch {
+            limitError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+// MARK: - 全局限速
+
+private struct QbhiveLimiterView: View {
+
+    let store: QbhiveModel
+
+    @State private var enabled = false
+    @State private var interval = 300
+    @State private var rules: [QbhiveLimitRule] = []
+    @State private var isSaving = false
+    @State private var message: String?
+    @State private var messageIsError = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("启用限速规则", isOn: $enabled)
+                Stepper(value: $interval, in: 30...3600, step: 30) {
+                    Text("刷新间隔：\(interval) 秒")
+                        .zmFont(.caption, monospacedDigit: true)
+                }
+            } header: {
+                Text("全局开关")
+            } footer: {
+                Text("蜂巢会按间隔把规则里的上传限速应用到匹配的种子；规则为空时不做任何限速。")
+            }
+
+            if rules.isEmpty {
+                Section {
+                    Text("还没有限速规则。可以在网页版添加按名称匹配的规则，或在这里调整已有规则。")
+                        .zmFont(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section {
+                    ForEach($rules) { $rule in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Toggle(isOn: Binding(
+                                    get: { rule.enabled ?? true },
+                                    set: { $rule.wrappedValue.enabled = $0 }
+                                )) {
+                                    Text(rule.name.isEmpty ? "未命名规则" : rule.name)
+                                        .zmFont(.subheadline)
+                                }
+                            }
+                            if let match = rule.match, !match.isEmpty {
+                                Text(match)
+                                    .zmFont(.caption2, design: .monospaced)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            HStack {
+                                Text("上传限速")
+                                    .zmFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                                TextField("KB/s，0 为不限", text: Binding(
+                                    get: { String(rule.uploadLimit ?? 0) },
+                                    set: { $rule.wrappedValue.uploadLimit = Int($0.trimmingCharacters(in: .whitespaces)) ?? 0 }
+                                ))
+                                #if os(iOS)
+                                .keyboardType(.numberPad)
+                                #endif
+                                .zmPlainTextInput()
+                                Text("KB/s")
+                                    .zmFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } header: {
+                    Text("规则")
+                }
+            }
+
+            if let message {
+                Section {
+                    Text(message)
+                        .zmFont(.caption)
+                        .foregroundStyle(messageIsError ? .red : .green)
+                }
+            }
+
+            if store.isLoadingLimiter && rules.isEmpty {
+                Section {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在读取配置…")
+                            .zmFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if let error = store.limiterError, rules.isEmpty {
+                Section {
+                    Text(error)
+                        .zmFont(.caption)
+                        .foregroundStyle(.red)
+                    Button("重试") {
+                        Task { await load() }
+                    }
+                }
+            }
+        }
+        .navigationTitle("全局限速")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await save() }
+                } label: {
+                    if isSaving {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("保存")
+                    }
+                }
+                .disabled(isSaving)
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        await store.loadLimiter()
+        guard let limiter = store.limiter else { return }
+        enabled = limiter.enabled ?? false
+        interval = limiter.interval ?? 300
+        rules = limiter.rules ?? []
+    }
+
+    private func save() async {
+        isSaving = true
+        message = nil
+        defer { isSaving = false }
+        let config = QbhiveLimiterConfig(
+            enabled: enabled,
+            interval: max(30, interval),
+            rules: rules.map { rule in
+                var copy = rule
+                copy.uploadLimit = max(0, rule.uploadLimit ?? 0)
+                return copy
+            }
+        )
+        if let error = await store.saveLimiter(config) {
+            message = error
+            messageIsError = true
+        } else {
+            message = "全局限速已保存"
+            messageIsError = false
         }
     }
 }

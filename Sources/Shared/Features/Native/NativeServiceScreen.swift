@@ -127,7 +127,7 @@ struct NativeServiceScreen: View {
                     center: model.integrations
                 )
             default:
-                ServiceScreen(service: service, initialURL: url)
+                ServiceScreen(service: service, initialURL: url, source: "原生页兜底")
             }
         } else {
             ContentUnavailableView(

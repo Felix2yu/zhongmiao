@@ -9,19 +9,62 @@ struct ShenshiClient: Sendable {
         self.http = IntegrationHTTP(baseURL: baseURL, basePath: "/api", token: token)
     }
 
-    func tasks(smart: String) async throws -> [ShenshiTask] {
-        let data = try await http.data(
-            "/tasks",
-            query: [
-                URLQueryItem(name: "smart", value: smart),
-                URLQueryItem(name: "limit", value: "50")
-            ]
-        )
+    /// 任务列表。`smart` 为空时按 `all` 拉全量，配合关键词、状态、优先级与日期筛选。
+    func tasks(
+        smart: String = "all",
+        query: String = "",
+        status: String? = nil,
+        priority: Int? = nil,
+        date: String? = nil,
+        limit: Int = 50
+    ) async throws -> [ShenshiTask] {
+        var items = [
+            URLQueryItem(name: "smart", value: smart),
+            URLQueryItem(name: "limit", value: String(limit))
+        ]
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !keyword.isEmpty {
+            items.append(URLQueryItem(name: "q", value: keyword))
+        }
+        if let status, !status.isEmpty {
+            items.append(URLQueryItem(name: "status", value: status))
+        }
+        if let priority {
+            items.append(URLQueryItem(name: "priority", value: String(priority)))
+        }
+        if let date, !date.isEmpty {
+            items.append(URLQueryItem(name: "date", value: date))
+        }
+        let data = try await http.data("/tasks", query: items)
         do {
             return try JSONDecoder().decode(ShenshiTasksResponse.self, from: data).tasks
         } catch {
             throw IntegrationAPIError.decoding("慎始任务：\(error.localizedDescription)")
         }
+    }
+
+    /// 单条任务详情：带子任务、关联与标签。
+    func taskDetail(id: Int64) async throws -> ShenshiTaskDetail {
+        let data = try await http.data("/tasks/\(id)")
+        do {
+            return try JSONDecoder().decode(ShenshiTaskDetail.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("慎始任务详情：\(error.localizedDescription)")
+        }
+    }
+
+    func addSubtask(taskID: Int64, title: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["title": title])
+        try await http.send("/tasks/\(taskID)/subtasks", method: "POST", body: body)
+    }
+
+    func setSubtaskDone(id: Int64, done: Bool) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["done": done])
+        try await http.send("/subtasks/\(id)", method: "PATCH", body: body)
+    }
+
+    func deleteSubtask(id: Int64) async throws {
+        try await http.send("/subtasks/\(id)", method: "DELETE")
     }
 
     func habits() async throws -> ShenshiHabitBoard {
@@ -103,6 +146,137 @@ struct ShenshiClient: Sendable {
 
     func deleteTask(id: Int64) async throws {
         try await http.send("/tasks/\(id)", method: "DELETE")
+    }
+
+    // MARK: - 分组 / 清单 / 标签
+
+    func folders() async throws -> [ShenshiFolder] {
+        let data = try await http.data("/folders")
+        do {
+            return try JSONDecoder().decode(ShenshiFoldersResponse.self, from: data).folders
+        } catch {
+            throw IntegrationAPIError.decoding("慎始分组：\(error.localizedDescription)")
+        }
+    }
+
+    func lists() async throws -> [ShenshiList] {
+        let data = try await http.data("/lists")
+        do {
+            return try JSONDecoder().decode(ShenshiListsResponse.self, from: data).lists
+        } catch {
+            throw IntegrationAPIError.decoding("慎始清单：\(error.localizedDescription)")
+        }
+    }
+
+    func tags() async throws -> [ShenshiTagSummary] {
+        let data = try await http.data("/tags")
+        do {
+            return try JSONDecoder().decode(ShenshiTagsResponse.self, from: data).tags
+        } catch {
+            throw IntegrationAPIError.decoding("慎始标签：\(error.localizedDescription)")
+        }
+    }
+
+    func createFolder(name: String) async throws -> ShenshiFolder {
+        let body = try JSONSerialization.data(withJSONObject: ["name": name])
+        let data = try await http.data("/folders", method: "POST", body: body)
+        do {
+            return try JSONDecoder().decode(ShenshiFolder.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("慎始新建分组：\(error.localizedDescription)")
+        }
+    }
+
+    func createList(name: String) async throws -> ShenshiList {
+        let body = try JSONSerialization.data(withJSONObject: ["name": name])
+        let data = try await http.data("/lists", method: "POST", body: body)
+        do {
+            return try JSONDecoder().decode(ShenshiList.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("慎始新建清单：\(error.localizedDescription)")
+        }
+    }
+
+    func createTag(name: String) async throws -> ShenshiTagSummary {
+        let body = try JSONSerialization.data(withJSONObject: ["name": name])
+        let data = try await http.data("/tags", method: "POST", body: body)
+        do {
+            return try JSONDecoder().decode(ShenshiTagSummary.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("慎始新建标签：\(error.localizedDescription)")
+        }
+    }
+
+    func deleteFolder(id: Int64) async throws {
+        try await http.send("/folders/\(id)", method: "DELETE")
+    }
+
+    func deleteList(id: Int64) async throws {
+        try await http.send("/lists/\(id)", method: "DELETE")
+    }
+
+    func deleteTag(id: Int64) async throws {
+        try await http.send("/tags/\(id)", method: "DELETE")
+    }
+
+    // MARK: - 复盘
+
+    func reviews(limit: Int = 30) async throws -> [ShenshiReview] {
+        let data = try await http.data(
+            "/reviews",
+            query: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        do {
+            return try JSONDecoder().decode(ShenshiReviewsResponse.self, from: data).reviews
+        } catch {
+            throw IntegrationAPIError.decoding("慎始复盘列表：\(error.localizedDescription)")
+        }
+    }
+
+    func review(date: String) async throws -> ShenshiReview {
+        let data = try await http.data("/reviews/\(date)")
+        do {
+            return try JSONDecoder().decode(ShenshiReview.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("慎始复盘：\(error.localizedDescription)")
+        }
+    }
+
+    func saveReview(
+        date: String,
+        mood: String,
+        wins: String,
+        blockers: String,
+        tomorrow: String
+    ) async throws -> ShenshiReview {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "date": date,
+            "mood": mood,
+            "wins": wins,
+            "blockers": blockers,
+            "tomorrow": tomorrow
+        ])
+        let data = try await http.data("/reviews", method: "PUT", body: body)
+        do {
+            return try JSONDecoder().decode(ShenshiReview.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("慎始保存复盘：\(error.localizedDescription)")
+        }
+    }
+
+    /// 批量操作：complete / reopen / delete / archive / star 等，白名单由服务端校验。
+    func batchTasks(ids: [Int64], action: String) async throws -> Int {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "ids": ids,
+            "action": action
+        ])
+        let data = try await http.data("/tasks/batch", method: "POST", body: body)
+        struct Response: Decodable { var affected: Int }
+        do {
+            return try JSONDecoder().decode(Response.self, from: data).affected
+        } catch {
+            throw IntegrationAPIError.decoding("慎始批量操作：\(error.localizedDescription)")
+        }
     }
 
     private func taskRequest(

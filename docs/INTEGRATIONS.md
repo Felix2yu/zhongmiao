@@ -16,17 +16,17 @@
 
 | 应用 | id | 优先级 | 鉴权 | 原生可读 | 原生可写 | 提醒 |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
-| 货殖 | `huozhi` | P0 | 账号密码 → JWT | 资产、信用卡账单、预算、分类、书籍、近期流水 | 支出、收入、转账、信用卡还款、新建账本 | 关 |
-| 牵丝 | `qiansi` | P0 | 可选 Bearer | 联系人、纪念日、提醒、约会、统计 | 新建纪念日/约会、编辑纪念日、编辑联系人、归档、完成提醒 | 开（09:00） |
-| 青野集 | `qingye` | P0 | 无 | 房间、植物、养护任务、养护记录、养护指南、养护照片 | 完成/推迟任务、记浇水施肥、新建/编辑/删除植物、房间增删改、植物头像与养护照片上传 | 开（08:00） |
-| 幕间 | `mujian` | P1 | 可选 Bearer | 未来演出、全部记录与搜索、详情、看板与分布、照片、剧种/演员/场馆 | 录入演出、编辑演出与评分、标记已观看、票根/现场照、剧种/演员/场馆增删改 | 沿用 `ShowScheduler` |
-| 吾身 | `diarum` | P1 | 账号密码 → JWT | 按日期读日记、最近日记、搜索、连续天数、媒体库 | 写/改当天正文、心情/场景/标签、插入照片、AI 润色 | 开（21:00） |
-| 慎始 | `shenshi` | P1 | 可选 Bearer | 今日/逾期任务、习惯、到期提醒、统计 | 完成任务、习惯打卡、新建/编辑/删除任务 | 开（09:00） |
-| 蜂巢 | `qbhive` | P1 | 可选 Bearer | 统计、种子列表、RSS 状态 | 添加下载（magnet/URL）、暂停/继续、校验、单任务上传限速 | 关 |
-| ntfy | `ntfy` | P1 | 可选 Bearer | 主题、时间线、搜索 | 标记已读、删除消息、发布消息 | 关 |
-| 月汐 | `yuexi` | P1 | 账号密码 → 会话 | 周期倒计时、异常、通知状态、跨月记录历史、每日记录 | 记录人/经期记录增删改、日记录入 | 开（09:00，脱敏） |
+| 货殖 | `huozhi` | P0 | 账号密码 → JWT | 资产、信用卡账单、预算、分类、书籍、流水（关键词/类型/账户/分类/时间筛选与分页）、收支统计与分类占比、资产时间线 | 支出、收入、转账、信用卡还款、编辑/删除流水与回收站恢复、预算新建/编辑/删除、新建账本 | 关 |
+| 牵丝 | `qiansi` | P0 | 可选 Bearer | 联系人、联系人详情（时间线/亲密度/认识路径/自定义字段）、全局搜索、纪念日、提醒、约会、统计 | 新建纪念日/约会、编辑纪念日/约会、编辑联系人、新建/删除提醒、归档、完成提醒 | 开（09:00） |
+| 青野集 | `qingye` | P0 | 无 | 房间、植物、全部养护任务（含已停用）、养护记录与筛选、养护指南、养护照片、提醒与摘要设置 | 完成/推迟任务、记浇水施肥、新建/编辑/删除植物、房间增删改、植物头像与养护照片上传、修改工作日/摘要时刻/通知地址 | 开（08:00） |
+| 幕间 | `mujian` | P1 | 可选 Bearer | 未来演出、全部记录与搜索、详情、看板与分布、日历视图、年度分析、照片、剧种/演员/场馆 | 录入演出、编辑演出与评分、批量删除记录、标记已观看、票根/现场照、剧种/演员/场馆增删改 | 沿用 `ShowScheduler` |
+| 吾身 | `diarum` | P1 | 账号密码 → JWT | 按日期读日记、最近日记、搜索与场景筛选、往年今日/随机日记、月历、连续天数、媒体库与回收站 | 写/改当天正文、心情/场景/标签、插入照片、媒体恢复与回收站清理、AI 润色 | 开（21:00） |
+| 慎始 | `shenshi` | P1 | 可选 Bearer | 今日/逾期任务、搜索筛选、任务详情与子任务、清单/分组/标签、每日复盘、习惯、到期提醒、统计 | 完成任务、习惯打卡、新建/编辑/删除任务、增删与勾选子任务、增删清单/分组/标签、写入复盘、批量完成/删除 | 开（09:00） |
+| 蜂巢 | `qbhive` | P1 | 可选 Bearer | 统计、种子列表与排序、种子详情（含路径/分类/磁力）、全局限速规则、RSS 状态 | 添加下载（magnet/URL）、暂停/继续、校验、删除任务（可选删除文件）、单任务与全局限速 | 关 |
+| ntfy | `ntfy` | P1 | 可选 Bearer | 主题、时间线、消息详情、搜索、优先级筛选 | 标记已读、批量已读/删除、删除消息、发布消息 | 关 |
+| 月汐 | `yuexi` | P1 | 账号密码 → 会话 | 周期倒计时、异常、通知状态、跨月记录历史、每日记录、周期统计 | 记录人/经期记录增删改、日记录入 | 开（09:00，脱敏） |
 | 拾帧集 | `bili-history` | P2 | 无 | 今日观看、历史、月度统计、热力图 | 搜索/筛选、视频详情、编辑备注、删除观看记录（按 bvid 软删） | 关 |
-| 察新 | `chaxin` | P2 | 无 | 仓库、Release、未读计数 | 添加/删除仓库、暂停/恢复监控、GitHub Token、立即检查、重发失败通知 | 关 |
+| 察新 | `chaxin` | P2 | 无 | 完整仓库列表与搜索、Release、通知历史与状态筛选、未读计数 | 添加/删除仓库、暂停/恢复监控、GitHub Token、立即检查、重发失败通知 | 关 |
 | 流霞 | `liuxia` | P2 | 无 | 今日/明日朝霞晚霞、排行 | — | 关 |
 | whoami | `whoami` | 网页 | 无 | — | — | — |
 | 图切 | `tuqie` | 网页 | 可选 Basic | — | — | — |
@@ -252,16 +252,25 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 
 ```
 缓存 → /api/auth/me → /api/books（选默认书）
-     → 并发 /api/accounts、/api/categories、/api/statistics/assets、/api/transactions?page_size=15
+     → 并发 /api/accounts、/api/categories、/api/statistics/assets、/api/transactions?page_size=30
+流水页 → /api/transactions?page=&page_size=30&keyword=&type=&account_id=&category_id=&start_date=&end_date=
+       → 按日合并、去重；翻页只追加受影响的日期分组
 提交 → POST /api/transactions
   成功 → 刷新流水/账户/资产
   超时/断连 → draft = .unknown → GET /api/transactions?start_date=今天
             → 按金额+账户+日期+描述匹配：命中提示「已保存」，否则交用户决定，禁止再次提交
+编辑 → PUT /api/transactions/{id}（补丁语义：只提交改动字段）
+删除 → DELETE /api/transactions/{id}；回收站 GET /api/transactions/deleted；恢复 POST /api/transactions/{id}/recover
+预算 → POST /api/budgets、PUT /api/budgets/{id}（补丁）、DELETE /api/budgets/{id}
+统计 → GET /api/statistics?book_id=&start_date=&end_date=&dimension=all
+     → 汇总、分类排行、按天趋势；GET /api/statistics/assets/timeline?months=6 取资产曲线
 ```
 
 - `HuozhiDraft` 状态机在 Core，可单测：`draft → submitting → confirmed | unknown`。
 - 金额 UI 用 `Decimal`，只在 JSON 边界转 `Double`；`book_id` 必须是具体书籍，不能用 0。
 - API Key 只能读公开账单，原生记账必须走账号密码登录；信用卡余额符号相反（转入即减债）。
+- 流水编辑只开放金额、日期、描述、备注与（收/支的）账户/分类；转账账户关系仍留网页版，
+  避免误改一侧造成余额与流水不一致。
 - 网页版仍负责：分期、借贷、报销、导入导出、对账、账户与分类管理。
 
 ### 牵丝（P0）
@@ -276,18 +285,29 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 - 业务时间是**无时区的本地墙钟字符串**，用 `QiansiLocalDate` 解析
   （`yyyy-MM-dd'T'HH:mm:ss` / `yyyy-MM-dd'T'HH:mm` / `yyyy-MM-dd`），不要用带 offset 的 ISO8601，
   否则提醒会偏几个小时。
-- 只创建、不编辑：`PUT` 是全量替换，容易清空字段，编辑走网页版。
+- 编辑走「读—改—写」：`PUT /anniversaries/{id}` 与 `PUT /events/{id}` 都是整行覆盖，
+  客户端先 `GET` 原始对象，只替换表单管理的字段，其余列按原值回写（见 `QiansiClient`）。
+  约会的开销/礼金派生字段不回传，避免服务端按错误口径重算或误判「已关联账单」。
 - 派生提醒 id（`anniv:` / `promise:` / `contact:`）只允许 `POST /done`，不能 PUT/DELETE。
+- 联系人详情按需拉取：`GET /people/{id}/timeline`、`/intimacy`、`/intro-path`、`/fields`；
+  认识路径依赖服务端「我是谁」设置，未设置时 400 单独降级，不影响其余内容。
+- 全局搜索 `GET /search?q=&limit=` 跨联系人/约会/备忘/往来/纪念日；提醒新建 `POST /reminders`、
+  删除 `DELETE /reminders/{id}`，派生提醒（`anniv:` / `promise:` / `contact:`）只能完成不能删除。
 
 ### 青野集（P0，无鉴权）
 
 ```
-缓存 → /api/rooms、/api/plants、/api/tasks/upcoming?days=14、/api/care-logs?limit=20
+缓存 → /api/rooms、/api/plants、/api/tasks（全部进行中）、/api/care-logs?limit=60
 完成 → POST /api/tasks/{id}/done {note}；推迟 → POST /api/tasks/{id}/postpone {days,note}
 记养护 → POST /api/care-logs {plantId,type,title,note,at}
+全部任务 → GET /api/tasks?includeDone=true（原生按植物/停用状态筛选）
+养护日志 → GET /api/care-logs?limit=200（原生按植物/类型筛选）
+设置 → GET /api/settings；PUT /api/settings {workdays}；PUT /api/settings/digest-hour {hour}；
+       PUT /api/settings/notify {url}；POST /api/notify/test
 ```
 
-- 不用 `/api/tasks/today`：非工作日会返回空数组，原生按 `upcoming` 自行算逾期/今天/本周。
+- 不用 `/api/tasks/today`：非工作日会返回空数组，原生按全量任务自行算逾期/今天/本周。
+- 不用 `/api/tasks/upcoming`：14 天窗口会把远期任务挡在外面；`/api/tasks` 无窗口限制。
 - 完成后的 `nextDue` 保留当前时刻，展示时归一化到日期。
 
 ### 其余应用
@@ -295,11 +315,11 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 | 应用 | 读 | 写 |
 | :-- | :-- | :-- |
 | 幕间 | `/api/records`（分页 + `q` 过滤）、`/records/search`、`/records/{id}`、`/dashboard` | `POST /records` 录入；`PUT /records/{id}` 编辑与改观看态 |
-| 吾身 | `/diaries/by-date/{date}`、`/diaries/recent`、`/diaries/search?q=`、`/diaries/stats?tz=` | `POST /diaries {date, content}` 写正文 |
-| 慎始 | `/api/tasks?smart=`、`/habits`、`/reminders/due`、`/stats` | `POST /api/tasks/{id}/done {completed}`（幂等，不用 `/toggle`）、习惯打卡 |
-| 蜂巢 | `/api/torrents/stats`、`/api/torrents`、`/api/rss/status` | `perform(action:hash:)`：暂停/继续/校验；`setUploadLimit`：单任务上传限速 |
+| 吾身 | `/diaries/by-date/{date}`、`/diaries/recent`、`/diaries/search?q=`、`/diaries/stats?tz=`、`/diaries/exists?start=&end=`（月历） | `POST /diaries {date, content}` 写正文 |
+| 慎始 | `/api/tasks?smart=&q=&status=&priority=&date=&limit=`、`/api/tasks/{id}`（详情含子任务/关联/标签）、`/habits`、`/reminders/due`、`/stats` | `POST /api/tasks/{id}/done {completed}`（幂等，不用 `/toggle`）、习惯打卡、`POST /api/tasks/{id}/subtasks`、`PATCH|DELETE /api/subtasks/{id}` |
+| 蜂巢 | `/api/torrents/stats`、`/api/torrents`（含 save_path/content_path/tracker 等）、`/api/torrents/{hash}/limit`、`/api/rss/status` | `perform(action:hash:)`：暂停/继续/校验；`setUploadLimit`：单任务上传限速 |
 | ntfy | `/v1/topics`、`/{topic}/json?poll=1&since=7d`、`/v1/search` | `GET /{topic}/{ids}/read`（≤50/批，非法 id 先剔除）、删除消息 |
-| 月汐 | `/api/notification/status`、`/api/anomaly` | —（只给倒计时，详情留网页版） |
+| 月汐 | `/api/notification/status`、`/api/anomaly`、`/api/stats`（按人聚合的周期统计） | —（只给倒计时，详情留网页版） |
 | 拾帧集 | `view_at` 用 epoch 秒；`/api/history/all`、`/api/history/search`、`/api/viewing/monthly-stats`、`/api/daily/daily-count` | — |
 | 察新 | `/api/repos`、`/api/notifications`（limit 20）；`0001-01-01` 按「无」处理 | —（不调 `/api/settings`，会漏 GitHub Token） |
 | 流霞 | `/api/today`、`/api/cities`、`/api/rankings?start=&end=` | —（不无界拉 `/api/data`） |
@@ -479,12 +499,12 @@ xcodebuild test -project Zhongmiao.xcodeproj -scheme ZhongmiaoUITests \
 - **macOS 钥匙串**：无付费账号时数据保护钥匙串可能因签名能力失败，退回传统钥匙串并提示一次。
 - **货殖无幂等键**：超时绝不自动重发，`HuozhiDraft` 必须覆盖「未知—核对—重试」全流程。
 - **牵丝失败形态**：未配置 Token 时未知 `/api` 路径可能回 SPA HTML，必须识别成 `.notJSON`。
-- **月汐服务端越权**：`/record/edit`、`/api/daily/` 等存在 IDOR，原生只做脱敏只读；
-  公开部署前需单独修后端。
+- **月汐服务端越权**：`/record/edit`、`/api/daily/` 等存在 IDOR；原生写入已收敛到
+  校验对象归属的 JSON 接口，旧表单端点不再使用。公开部署前仍需单独修后端。
 - **ntfy 暴露面**：该 fork 的 `/v1/topics` 与 `/v1/search` 未做鉴权，建议在 Nginx 限制；
   原生不扩大暴露面。
-- **破坏性操作**：蜂巢删文件、图切导出、月汐记录编辑一律留在网页版；拾帧删记录与察新删仓库虽已原生，
-  但都要二次确认（前者软删不可恢复，后者可能顺带取消 GitHub star）。
+- **破坏性操作**：蜂巢删文件、图切导出一律留在网页版；月汐删记录、拾帧删记录与察新删仓库虽已原生，
+  但都要二次确认（拾帧为软删不可恢复，察新可能顺带取消 GitHub star）。
 - **图片上传**：统一走 `ImageTranscoder` 转 JPEG；后端对单文件大小有上限（青野/幕间 8MB、吾身 50MB），
   超限只报错不自动压缩。
 - **吾身媒体关联**：只认正文里的 `<img src="/api/v1/files/media/{id}/{file}">`；
@@ -497,3 +517,15 @@ xcodebuild test -project Zhongmiao.xcodeproj -scheme ZhongmiaoUITests \
   `PUT /api/settings/github-token` 任何能访问服务的人都能改；务必在 Nginx/内网层限制。
 - **大响应**：拾帧集报告、流霞 `/api/data`、察新通知正文都可能很大，首屏只取小分页。
 - **设置解码**：新增偏好一律独立存储并逐字段 `decodeIfPresent`；迁移必须先于首次保存。
+
+## 9. 小组件与快捷指令
+
+- **主屏小组件**：`ZhongmiaoWidget` 在实时活动之外新增三个只读组件——今日任务（慎始）、
+  植物养护（青野集）、下载进度（蜂巢）。主 App 在启动、重连与后台同步结束后，把最近一次
+  原生缓存压缩成 `WidgetSnapshot` 写入 App Group `group.im.yufei.zhongmiao`；小组件不联网、
+  不读主 App 沙盒，点击统一走 `zhongmiao://service/<id>` 深链。
+- **快捷指令**：新增「记一笔支出」「新建任务」「写日记」三个 App Intent，复用钥匙串凭据与
+  `ServiceURLResolver`，无需打开主界面；演出盯场仍由原有 `StartShowIntent` 提供。
+  「开始专注」在当前服务集合中没有对应能力，未提供空壳动作。
+- **权限边界**：小组件只读 App Group 里的快照文件，不接触 Keychain；删除安装或关闭
+  App Group 时快照读不到，组件显示占位而不是报错。

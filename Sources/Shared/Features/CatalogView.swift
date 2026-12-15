@@ -106,6 +106,19 @@ struct CatalogView: View {
             }
         }
         .toolbar {
+            #if os(iOS)
+            // 能力标签的全局开关：首页右上角一键切换，不用进设置也不用逐张卡片处理。
+            ToolbarItem(placement: .primaryAction) {
+                let showsTags = model.settings.showServiceCapabilityTags
+                Button {
+                    model.updateSettings { $0.showServiceCapabilityTags = !showsTags }
+                    model.toast = showsTags ? "已隐藏卡片上的「离线可用」标签" : "已显示「离线可用」标签"
+                } label: {
+                    Image(systemName: showsTags ? "tag.slash" : "tag")
+                }
+                .accessibilityLabel(showsTags ? "隐藏离线可用标签" : "显示离线可用标签")
+            }
+            #endif
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     model.syncNow(reason: "手动")
@@ -321,11 +334,32 @@ struct ServiceCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    /// 底部标签行是否还有内容。设置里关掉「显示服务能力标签」、又没有告警可标时，
+    /// 整行连同间距一起消失，卡片跟着降下来——空着一行标签位是最浪费的高度。
+    private var showsTagRow: Bool {
+        isHidden || (showsCapabilityTag && isOfflineReady) || !isConfigured
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top) {
+            // 图标在左、名称与摘要同一列在右：摘要不再压在图标下面，
+            // 卡片高度从「图标 + 名称 + 两行摘要」的三段式降到两段。
+            HStack(alignment: .top, spacing: 10) {
                 ServiceGlyph(service: service, size: 40)
-                Spacer(minLength: 0)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(service.name)
+                        .zmFont(.subheadline, weight: .semibold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    Text(service.summary)
+                        .zmFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
                 if isPinned {
                     Image(systemName: "pin.fill")
                         .zmFont(size: 9, weight: .semibold)
@@ -343,41 +377,29 @@ struct ServiceCard: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(service.name)
-                    .zmFont(.subheadline, weight: .semibold)
-                    .foregroundStyle(.primary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                Text(service.summary)
-                    .zmFont(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 4) {
-                if isHidden {
-                    CapsuleTag(text: "已隐藏", systemImage: "eye.slash")
+            if showsTagRow {
+                HStack(spacing: 4) {
+                    if isHidden {
+                        CapsuleTag(text: "已隐藏", systemImage: "eye.slash")
+                    }
+                    if showsCapabilityTag && isOfflineReady {
+                        CapsuleTag(
+                            text: "离线可用",
+                            systemImage: "arrow.down.to.line",
+                            tint: .green
+                        )
+                    }
+                    if !isConfigured {
+                        CapsuleTag(text: "未配置", systemImage: "exclamationmark", tint: .orange)
+                    }
+                    Spacer(minLength: 0)
                 }
-                if showsCapabilityTag && isOfflineReady {
-                    CapsuleTag(
-                        text: "离线可用",
-                        systemImage: "arrow.down.to.line",
-                        tint: .green
-                    )
-                }
-                if !isConfigured {
-                    CapsuleTag(text: "未配置", systemImage: "exclamationmark", tint: .orange)
-                }
-                Spacer(minLength: 0)
             }
         }
         .padding(12)
-        .frame(
-            maxWidth: .infinity,
-            minHeight: dynamicTypeSize.isAccessibilitySize ? 160 : 132,
-            alignment: .topLeading
-        )
+        // 不给最小高度：卡片高度完全由内容决定（图标行 + 可选标签行）。
+        // 写死 `minHeight` 只会把内容不足的卡片垫高，多出来的就是底部那块空白。
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .background {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color.zmCard)

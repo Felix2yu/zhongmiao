@@ -135,7 +135,7 @@
 | 标签行间距 | 4 | `CatalogView.swift:316` |
 | 分组纵向间距 | 18 | `CatalogView.swift:34` 外层 `VStack` |
 | 网格间距 | 12 | `CatalogView.swift:27` |
-| 卡片最小高度 | 132（无障碍字号 160） | `CatalogView.swift:334-338` |
+| 卡片高度 | 由内容决定：无标签行 64–76，有标签行 94–106（无障碍字号不封顶） | `CatalogView.swift:330-402` |
 | 空态内边距 | 24 | `DesignSystem.swift:159` |
 | 错误态内边距 / 最大宽 | 28 / 420 | `DesignSystem.swift:194-195` |
 
@@ -176,7 +176,7 @@ LazyVGrid(.adaptive(minimum: 158, maximum: 260), spacing: 12, alignment: .top)
 | `LoadFailureView` | 图标 38/`.light`；内距 28；最大宽 420 | `DesignSystem.swift:166-197` | 加载失败：图标 + 标题 + 详情 + 重试 / 在浏览器打开 |
 | `RelativeTime` | `short` / `dayHeader` | `DesignSystem.swift:201-217` | 「刚刚 / N 分钟前 / 今天 / 昨天」 |
 | `zmPlainTextInput` | iOS 关自动大写与自动纠错；macOS 仅关自动纠错 | `DesignSystem.swift:221-233` | 地址类输入的统一修饰 |
-| `ServiceCard` | 见 1.1 全部形状与间距；`minHeight 132/160` | `CatalogView.swift:267-362` | 首页服务卡：Glyph 40 + 名称 + 摘要 + 标签行 + 置顶图钉 + 未读胶囊 |
+| `ServiceCard` | 见 1.1 全部形状与间距；高度随内容，无固定 `minHeight` | `CatalogView.swift:324-426` | 首页服务卡：Glyph 40 在左，名称 + 摘要在其右，标签行在下，置顶图钉与未读胶囊在右上 |
 | `Pasteboard` | iOS `UIPasteboard`；macOS `NSPasteboard` | `CatalogView.swift:364-373` | 复制地址 |
 | toast 浮层 | `.regularMaterial, in: Capsule()`；描边 `.separator` 0.5；底部 76；2.6 秒 | `RootView.swift:89-111` | 底部居中胶囊提示，减弱动态效果时改为纯淡入 |
 
@@ -225,7 +225,7 @@ RootView（TabView）
 | Scene 定义 | 裸 `WindowGroup { RootView() }`，无任何窗口修饰 | 同一个 `WindowGroup`，同样无修饰 | EF（`ZhongmiaoApp.swift:16-25`） |
 | 初始 / 最小窗口尺寸 | 不适用（全屏或分屏） | 初始 1180×760，最小 720×480，内容最大宽 1180 居中 | DD（见 3.2） |
 | 窗口缩放断点 | 不适用 | 620 / 940 两个内容宽断点，驱动分类分栏的栏数（1 / 2 / 3）；另设内容最大宽 1180 | DD（见 3.1） |
-| 首页入口布局 | `LazyVGrid(.adaptive 158–260)` 卡片栅格，单卡 `minHeight 132` | 分类分栏（1–3 栏，按原顺序流式切分）+ 行条目（高 44）；16 圆角卡片层级上移到分类块 | DD（见 3.1） |
+| 首页入口布局 | `LazyVGrid(.adaptive 158–260)` 卡片栅格，单卡高 64–106（随摘要行数与标签行） | 分类分栏（1–3 栏，按原顺序流式切分）+ 行条目（高 44）；16 圆角卡片层级上移到分类块 | DD（见 3.1） |
 | toast 底部间距 | 76，为 iOS 26 悬浮 Tab 栏预留 | macOS 无底部 tab bar，间距应回落到 24 | EF+DD（`RootView.swift:101`） |
 | 紧凑宽度收起 Tab 栏 | `horizontalSizeClass == .compact` 时 `.toolbar(.hidden, for: .tabBar)` | 无对应概念，整段跳过 | EF（`ServiceScreen.swift:16-18, 63-69`） |
 | 部署目标 | iOS 27.0 | macOS 27.0 | EF（`project.yml:5-7`） |
@@ -303,7 +303,7 @@ RootView（TabView）
 | 卡片底色 | `.secondarySystemGroupedBackground` | `.controlBackgroundColor` | EF（`DesignSystem.swift:39-46`） |
 | 强调色 | 亮 `rgb(60,71,96)` / 暗 `rgb(205,212,226)` | 同一 Asset Catalog，双端共用 | EF（`AccentColor.colorset`） |
 | 卡片阴影 | 亮 0.04 / 暗 0 | 同一算式；macOS 窗口内阴影更淡，可保持不动 | EF（`CatalogView.swift:342-346`） |
-| 首页入口形态 | 132pt 竖向卡片：Glyph 40 在上、名称/摘要/标签在下，6 个分类纵向堆叠 | 44pt 横向行条目：Glyph 28 在左、名称与摘要同一基线、状态在右；分类块横向分栏 | DD（见 3.1） |
+| 首页入口形态 | 两段式竖向卡片（64–106pt）：Glyph 40 在左，名称与摘要并排在右，标签行在下，6 个分类纵向堆叠 | 44pt 横向行条目：Glyph 28 在左、名称与摘要同一基线、状态在右；分类块横向分栏 | DD（见 3.1） |
 | 材质 | `.regularMaterial`（toast）、`.bar`（横幅） | 落到 macOS 的 vibrancy，视觉强度略有差别 | EF+DD（`RootView.swift:96`、`DesignSystem.swift:126`） |
 | 语义色呈现 | `.separator` / `.tertiary` / `.tint` 由系统解析 | 同一语义，两平台取值不同，属映射结果 | DD |
 | 字体 | 全语义字号，支持 Dynamic Type | macOS 无 Dynamic Type，语义字号按 macOS 字号表渲染 | EF+DD |
@@ -317,12 +317,12 @@ RootView（TabView）
 
 ### 3.1 宽屏信息架构：分类分栏 + 紧凑入口
 
-**现状**：栅格是 `adaptive(minimum: 158, maximum: 260)`，间距 12（`CatalogView.swift:20-30`）。这是 iPhone 竖屏的最优解——单列宽度受屏幕限制，卡片要装下 44pt 命中区加三行文本，因此 `minHeight 132`、最小宽 158 是触控下限的自然结果。
+**现状**：栅格是 `adaptive(minimum: 158, maximum: 260)`，间距 12（`CatalogView.swift:20-30`）。这是 iPhone 竖屏的最优解——单列宽度受屏幕限制，卡片要装下 44pt 命中区加图标右侧的两行文本，因此卡片高 64–106（图标行 + 可选标签行，随摘要行数浮动）、最小宽 158 是触控下限的自然结果。
 
 **照搬到 macOS 会同时犯两个错**：
 
 1. **竖屏思维**。iOS 是「单列分类从上往下滚」，macOS 窗口是横向的。若只把卡片多排几列、分类仍一段一段往下堆，宽屏的横向空间只用来把同一张卡片摊宽，信息结构本身没变：1180×760 下 14 个入口仍排不进一屏（核算见下）。
-2. **触控尺寸**。132pt 高的卡片服务于手指。鼠标指针的命中精度是 1pt 量级，macOS HIG 的行基准是 22–28pt。132pt 在桌面上属于巨物，同屏能承载的入口数量被压掉约 3 倍。
+2. **触控尺寸**。64–106pt 高的卡片服务于手指。鼠标指针的命中精度是 1pt 量级，macOS HIG 的行基准是 22–28pt。这一高度在桌面上仍属巨物，同屏能承载的入口数量被压掉约 2–3 倍。
 
 **设计要点 1：分类块横向分栏（column flow）**
 
@@ -366,7 +366,7 @@ RootView（TabView）
 
 **状态槽只放信号，不放能力**
 
-行条目右端不再出现「离线可用」「需要联网」。理由不是省一个标签的斤两：这个标签在 14 个入口里出现 12 次、形态与颜色完全相同，对「我该点哪个」零区分度，却每行吃掉右端 58–66pt。44pt 的行里没有这么多余量——iOS 的 132pt 竖卡是上下堆叠，横向随便占；macOS 的行是横向排布，Glyph、名称、摘要已经在抢同一根轴。
+行条目右端不再出现「离线可用」「需要联网」。理由不是省一个标签的斤两：这个标签在 14 个入口里出现 12 次、形态与颜色完全相同，对「我该点哪个」零区分度，却每行吃掉右端 58–66pt。44pt 的行里没有这么多余量——iOS 的卡片把标签单独放一行，横向不挤摘要；macOS 的行是横向排布，Glyph、名称、摘要已经在抢同一根轴。
 
 能力信息没有删，只是换了零空间成本的载体：
 
@@ -391,7 +391,7 @@ RootView（TabView）
 - 分类块高 = `12(上内距) + 18(标题行) + 8(标题下距) + 44N + 12(下内距)`；
 - 栏 1 = 94 + 18 + 226 = 338，栏 2 = 94 + 18 + 226 = 338，栏 3 = 182 + 18 + 94 = 294；
 - 取最高 338。窗口 760 扣掉标题栏 38、工具栏约 60、上下留白 40，可用约 620，**14 个入口一屏可见且有余量**；
-- 旧方案（5 列卡片栅格）同一窗口：6 组 `18+9` 标题 + 6 行 132 卡片 + 5 处 18 组间距 ≈ 1044，超出这一屏，必须滚动。纵向占用降到约 1/3。
+- 旧方案（5 列卡片栅格）同一窗口：6 组 `18+9` 标题 + 6 行约 100 高的卡片（带标签行）+ 5 处 18 组间距 ≈ 852，仍超出这一屏，必须滚动。纵向占用降到约四成。
 
 **搜索命中与概览卡**：`HomeDigestCard` 与搜索命中保留在分栏之上、跨满内容宽。搜索命中改为**单栏行列表**——结果通常只有几条，分栏会把相关性割裂到不同列。
 
@@ -658,7 +658,7 @@ macOS 上 `List` 铺满整窗、行直接贴边，和设置页的卡片是两种
 出现以下任一情况即判为视觉走样：
 
 - 分类卡圆角不是 16，或描边不是 0.5pt / `separator 0.35`；
-- 内容宽 ≥ 940 时仍按单列纵向堆叠分类，或入口行高超过 56（退回 iOS 的 132pt 卡片）；
+- 内容宽 ≥ 940 时仍按单列纵向堆叠分类，或入口行高超过 56（退回 iOS 的竖向卡片）；
 - 图标底色不是 tint 渐变（改成纯色、或换一套渐变方向）；
 - 出现 iOS 与 macOS 两套不同的服务色；
 - 为了「更像 mac」把分类卡换成系统 `List` 分组样式（视觉语言被替换）；
@@ -748,7 +748,7 @@ macOS 上 `List` 铺满整窗、行直接贴边，和设置页的卡片是两种
 | `.badge(unreadCount)` | `RootView.swift:34` | 标签角标（路线 A 下不再有侧栏条目角标） | EF+DD | 是 |
 | `.searchable` | `CatalogView.swift` | 顶部搜索框，`⌘F` 聚焦 | EF+DD | 是 |
 | `LazyVGrid(.adaptive 158–260)` | `CatalogView.swift:20-30` | macOS 改为分类分栏：外层 `HStack` + 每栏 `VStack`，按 3.1 表切分，1–3 栏；iOS 侧不动 | EF+DD | 是 |
-| `ServiceCard`（132pt 竖向卡片） | `CatalogView.swift:267-362` | macOS 改为服务行（44pt 横向：Glyph 28 + 名称/摘要 + 状态），卡片语言上移到分类块 | EF+DD | 是 |
+| `ServiceCard`（64–106pt 两段式卡片） | `CatalogView.swift:324-426` | macOS 改为服务行（44pt 横向：Glyph 28 + 名称/摘要 + 状态），卡片语言上移到分类块 | EF+DD | 是 |
 | `CapsuleTag("离线可用")` | `CatalogView.swift:320-326` | 不进服务行：改 `.help()` tooltip + 右键菜单信息项，开关初值为关。告警类（「未配置」「已隐藏」）仍在行内右对齐 | EF+DD | 是 |
 | `.onHover` | 全仓 0 处 | 服务行悬停底色 `separator 0.06` / 圆角 8 | DD | 是 |
 | `.contextMenu` | `CatalogView.swift:199-250` | macOS 右键菜单，菜单项不变 | EF | 否 |

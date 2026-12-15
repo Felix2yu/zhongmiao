@@ -53,9 +53,23 @@ struct QingyeScreen: View {
                             state: state,
                             error: store.error ?? store.center.lastErrors["qingye"],
                             onConfigure: { showCredential = true },
-                            onRetry: { Task { await store.refresh() } }
+                            onRetry: { Task { await store.refresh() } },
+                            isOffline: !model.network.isOnline
                         )
                         .listRowInsets(EdgeInsets())
+                    }
+                }
+
+                if !store.center.drafts(for: "qingye").isEmpty {
+                    Section {
+                        IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "qingye")) {
+                            Task {
+                                await store.center.flushOfflineDrafts()
+                                await store.refresh()
+                            }
+                        }
+                    } footer: {
+                        Text("离线期间的养护记录先存在本机，联网后自动写回青野。")
                     }
                 }
 
@@ -87,6 +101,16 @@ struct QingyeScreen: View {
 
                     Section {
                         NavigationLink {
+                            QingyeAllTasksView(baseURL: baseURL, plants: store.plants)
+                        } label: {
+                            Label("全部任务", systemImage: "checklist")
+                        }
+                        NavigationLink {
+                            QingyeCareLogView(baseURL: baseURL, plants: store.plants)
+                        } label: {
+                            Label("养护日志", systemImage: "clock.arrow.circlepath")
+                        }
+                        NavigationLink {
                             QingyeRoomManagerView(baseURL: baseURL) {
                                 Task { await store.refresh() }
                             }
@@ -101,8 +125,13 @@ struct QingyeScreen: View {
                         } label: {
                             Label("养护照片", systemImage: "photo.on.rectangle")
                         }
+                        NavigationLink {
+                            QingyeSettingsView(store: store)
+                        } label: {
+                            Label("提醒与摘要", systemImage: "bell.badge")
+                        }
                     } footer: {
-                        Text("房间增删改与养护照片上传已可在原生完成；植物库导入、天气仍在网页版。")
+                        Text("任务全量、养护日志筛选、房间增删改、养护照片与提醒摘要设置已可在原生完成；植物库导入、天气仍在网页版。")
                     }
                 }
             }
@@ -114,6 +143,7 @@ struct QingyeScreen: View {
             }
         }
         .navigationTitle(service.name)
+        .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -137,14 +167,19 @@ struct QingyeScreen: View {
         }
         .task(id: nativeTarget?.identifier) {
             await store.loadCache()
-            await store.refreshIfNeeded()
+            if model.network.isOnline {
+                await store.refreshIfNeeded()
+            }
             focusTarget()
         }
         .onChange(of: store.center.reminderRevision) {
             Task { await store.rescheduleReminders() }
         }
         .refreshWhenIntegrationReady(center: store.center, serviceID: "qingye") {
-            Task { await store.refresh() }
+            Task {
+                guard model.network.isOnline else { return }
+                await store.refresh()
+            }
         }
         .onChange(of: model.network.isOnline) { _, online in
             if online { Task { await store.refresh() } }
@@ -343,7 +378,14 @@ struct QingyeScreen: View {
                             }
                         },
                         onCare: { type, title in
-                            Task { await store.recordCare(plant: plant, type: type, title: title) }
+                            Task {
+                                await store.recordCare(
+                                    plant: plant,
+                                    type: type,
+                                    title: title,
+                                    isOffline: !model.network.isOnline
+                                )
+                            }
                         },
                         onGuide: {
                             guideTarget = GuideTarget(plantID: plant.id, name: plant.name)
@@ -791,6 +833,274 @@ private enum QingyeDue {
         case 1: "明天"
         default: "\(days) 天后"
         }
+    }
+}
+
+// MARK: - 全部任务与养护日志
+
+/// 全量任务：包含已停用的历史任务，可按植物与状态筛选。
+private struct QingyeAllTasksView: View {
+
+    let baseURL: URL
+    let plants: [QingyePlant]
+
+    @State private var tasks: [QingyeTask] = []
+    @State private var isLoading = false
+    @State private var error: String?
+    @State private var plantID: Int?
+    @State private var includeInactive = false
+
+    private var filtered: [QingyeTask] {
+        tasks
+            .filter { plantID == nil || $0.plantId == plantID }
+            .sorted { $0.nextDue < $1.nextDue }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Picker("植物", selection: $plantID) {
+                    Text("全部植物").tag(nil as Int?)
+                    ForEach(plants) { plant in
+                        Text(plant.name).tag(plant.id as Int?)
+                    }
+                }
+                Toggle("包含已停用", isOn: $includeInactive)
+            }
+
+            if let error {
+                Section {
+                    Text(error).zmFont(.caption).foregroundStyle(.red)
+                }
+            }
+
+            if filtered.isEmpty {
+                Section {
+                    if isLoading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在读取任务…").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        EmptyStateView(
+                            symbol: "checklist",
+                            title: "没有任务",
+                            message: "当前筛选下没有符合条件的任务。"
+                        )
+                        .listRowBackground(Color.clear)
+                    }
+                }
+            } else {
+                Section {
+                    ForEach(filtered) { task in
+                        HStack(spacing: 10) {
+                            Image(systemName: task.typeSymbol)
+                                .zmFont(.footnote, weight: .semibold)
+                                .foregroundStyle(task.active ? Color.green : Color.secondary)
+                                .frame(width: 22)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(task.plant?.name ?? "植物")
+                                    .zmFont(.subheadline, weight: .medium)
+                                Text("\(task.title) · \(task.intervalDays) 天")
+                                    .zmFont(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 6)
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(task.active ? QingyeDue.label(task.nextDue) : "已停用")
+                                    .zmFont(.caption2, weight: .medium)
+                                    .foregroundStyle(task.active ? Color.secondary : Color.secondary.opacity(0.7))
+                                if let last = task.lastDoneAt {
+                                    Text("上次 " + last.formatted(.dateTime.month().day()))
+                                        .zmFont(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("\(filtered.count) 项")
+                }
+            }
+        }
+        .navigationTitle("全部任务")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task(id: includeInactive) {
+            await load()
+        }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            tasks = try await QingyeClient(baseURL: baseURL).tasks(includeDone: includeInactive)
+            error = nil
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+/// 养护日志全量：按植物与类型筛选，最近 200 条。
+private struct QingyeCareLogView: View {
+
+    let baseURL: URL
+    let plants: [QingyePlant]
+
+    @State private var logs: [QingyeCareLog] = []
+    @State private var isLoading = false
+    @State private var error: String?
+    @State private var plantID: Int?
+    @State private var type = ""
+
+    private var types: [String] {
+        Array(Set(logs.map(\.type))).sorted()
+    }
+
+    private var filtered: [QingyeCareLog] {
+        logs
+            .filter { plantID == nil || $0.plantId == plantID }
+            .filter { type.isEmpty || $0.type == type }
+            .sorted { $0.at > $1.at }
+    }
+
+    private var groups: [(day: Date, items: [QingyeCareLog])] {
+        let grouped = Dictionary(grouping: filtered) {
+            Calendar.current.startOfDay(for: $0.at)
+        }
+        return grouped.keys.sorted(by: >).map { ($0, grouped[$0] ?? []) }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Picker("植物", selection: $plantID) {
+                    Text("全部植物").tag(nil as Int?)
+                    ForEach(plants) { plant in
+                        Text(plant.name).tag(plant.id as Int?)
+                    }
+                }
+                Picker("类型", selection: $type) {
+                    Text("全部类型").tag("")
+                    ForEach(types, id: \.self) { raw in
+                        Text(QingyeCareType.label(raw)).tag(raw)
+                    }
+                }
+            }
+
+            if let error {
+                Section {
+                    Text(error).zmFont(.caption).foregroundStyle(.red)
+                }
+            }
+
+            if filtered.isEmpty {
+                Section {
+                    if isLoading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在读取养护日志…").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        EmptyStateView(
+                            symbol: "clock.arrow.circlepath",
+                            title: "没有养护记录",
+                            message: "当前筛选下没有符合条件的记录。"
+                        )
+                        .listRowBackground(Color.clear)
+                    }
+                }
+            } else {
+                ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                    Section {
+                        ForEach(group.items) { log in
+                            HStack(spacing: 10) {
+                                Image(systemName: QingyeCareType.symbol(log.type))
+                                    .zmFont(.footnote, weight: .semibold)
+                                    .foregroundStyle(.green)
+                                    .frame(width: 22)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(log.title.isEmpty ? QingyeCareType.label(log.type) : log.title)
+                                        .zmFont(.subheadline)
+                                    Text(log.plant?.name ?? log.plantNameFallback(plants))
+                                        .zmFont(.caption)
+                                        .foregroundStyle(.secondary)
+                                    if let note = log.note, !note.isEmpty {
+                                        Text(note)
+                                            .zmFont(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+                                Spacer(minLength: 6)
+                                Text(log.at.formatted(.dateTime.hour().minute()))
+                                    .zmFont(.caption2, monospacedDigit: true)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } header: {
+                        Text(group.day.formatted(.dateTime.month().day().weekday(.abbreviated)))
+                    }
+                }
+            }
+        }
+        .navigationTitle("养护日志")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            await load()
+        }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            logs = try await QingyeClient(baseURL: baseURL).careLogs(limit: 200)
+            error = nil
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+private enum QingyeCareType {
+    static func label(_ type: String) -> String {
+        switch type {
+        case "water": "浇水"
+        case "fertilize": "施肥"
+        case "mist": "喷雾"
+        case "repot": "换盆"
+        case "prune": "修剪"
+        case "clean": "清洁"
+        case "pesticide": "除虫"
+        default: type.isEmpty ? "养护" : type
+        }
+    }
+
+    static func symbol(_ type: String) -> String {
+        switch type {
+        case "water": "drop"
+        case "fertilize": "leaf"
+        case "mist": "cloud.drizzle"
+        case "repot": "arrow.up.right.square"
+        case "prune": "scissors"
+        case "clean": "sparkles"
+        case "pesticide": "ant"
+        default: "ellipsis.circle"
+        }
+    }
+}
+
+private extension QingyeCareLog {
+    /// 日志若没带 plant 对象，用列表里加载到的植物名兜底。
+    func plantNameFallback(_ plants: [QingyePlant]) -> String {
+        plants.first { $0.id == plantId }?.name ?? "植物"
     }
 }
 
@@ -1384,5 +1694,207 @@ private struct PlatformImage: View {
 
     var body: some View {
         image.resizable().scaledToFit()
+    }
+}
+
+// MARK: - 提醒与摘要设置
+
+private struct QingyeSettingsView: View {
+
+    @Environment(AppModel.self) private var model
+
+    let store: QingyeModel
+
+    @State private var workdays: Set<Int> = [1, 2, 3, 4, 5]
+    @State private var digestHour = 8
+    @State private var notifyURL = ""
+    @State private var isSavingWorkdays = false
+    @State private var isSavingNotify = false
+    @State private var isTesting = false
+    @State private var message: String?
+    @State private var messageIsError = false
+
+    private static let weekdayTitles: [(value: Int, title: String)] = [
+        (1, "一"), (2, "二"), (3, "三"), (4, "四"), (5, "五"), (6, "六"), (7, "日")
+    ]
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 6) {
+                    ForEach(Self.weekdayTitles, id: \.value) { item in
+                        let selected = workdays.contains(item.value)
+                        Button {
+                            if selected {
+                                workdays.remove(item.value)
+                            } else {
+                                workdays.insert(item.value)
+                            }
+                        } label: {
+                            Text(item.title)
+                                .zmFont(.caption, weight: .medium)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .foregroundStyle(selected ? Color.white : Color.secondary)
+                                .background(
+                                    selected ? Color.accentColor : Color.secondary.opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Button {
+                    Task { await saveWorkdays() }
+                } label: {
+                    HStack {
+                        if isSavingWorkdays { ProgressView().controlSize(.small) }
+                        Text(isSavingWorkdays ? "正在保存…" : "保存工作日")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(isSavingWorkdays)
+            } header: {
+                Text("工作日")
+            } footer: {
+                Text("养护任务按工作日生成，调整后从下一个周期开始生效。")
+            }
+
+            Section {
+                Picker("推送时间", selection: $digestHour) {
+                    ForEach(0..<24, id: \.self) { hour in
+                        Text(String(format: "%02d:00", hour)).tag(hour)
+                    }
+                }
+                .onChange(of: digestHour) { old, new in
+                    guard old != new else { return }
+                    Task { await saveDigestHour(new) }
+                }
+            } header: {
+                Text("每日摘要")
+            } footer: {
+                Text("每天在所选时刻推送待办养护摘要；保存后服务端会立即重排。")
+            }
+
+            Section {
+                TextField("apprise 地址，留空表示关闭", text: $notifyURL)
+                    .zmFont(.caption)
+                HStack(spacing: 12) {
+                    Button {
+                        Task { await saveNotify() }
+                    } label: {
+                        if isSavingNotify {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("保存通知地址")
+                        }
+                    }
+                    .disabled(isSavingNotify)
+                    Button {
+                        Task { await testNotify() }
+                    } label: {
+                        if isTesting {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("发送测试")
+                        }
+                    }
+                    .disabled(isTesting || notifyURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            } header: {
+                Text("通知")
+            } footer: {
+                Text("使用 apprise 地址推送，例如 discord://、tgram://；空地址表示关闭通知。")
+            }
+
+            if let message {
+                Section {
+                    Text(message)
+                        .zmFont(.caption)
+                        .foregroundStyle(messageIsError ? .red : .green)
+                }
+            }
+
+            if store.isLoadingSettings && store.settings == nil {
+                Section {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在读取设置…")
+                            .zmFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if let error = store.settingsError, store.settings == nil {
+                Section {
+                    Text(error)
+                        .zmFont(.caption)
+                        .foregroundStyle(.red)
+                    Button("重试") {
+                        Task { await load() }
+                    }
+                }
+            }
+        }
+        .navigationTitle("提醒与摘要")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task { await load() }
+    }
+
+    private func load() async {
+        await store.loadSettings()
+        guard let settings = store.settings else { return }
+        workdays = settings.workdaySet
+        digestHour = settings.digestHour ?? 8
+        notifyURL = settings.notifyURL ?? ""
+    }
+
+    private func saveWorkdays() async {
+        isSavingWorkdays = true
+        message = nil
+        if let error = await store.saveWorkdays(workdays) {
+            message = error
+            messageIsError = true
+        } else {
+            message = "工作日已保存"
+            messageIsError = false
+            model.toast = "工作日已保存"
+        }
+        isSavingWorkdays = false
+    }
+
+    private func saveDigestHour(_ hour: Int) async {
+        message = nil
+        if let error = await store.saveDigestHour(hour) {
+            message = error
+            messageIsError = true
+        } else {
+            message = "推送时间已改为 \(String(format: "%02d:00", hour))"
+            messageIsError = false
+        }
+    }
+
+    private func saveNotify() async {
+        isSavingNotify = true
+        message = nil
+        if let error = await store.saveNotifyURL(notifyURL) {
+            message = error
+            messageIsError = true
+        } else {
+            message = "通知地址已保存"
+            messageIsError = false
+            model.toast = "通知地址已保存"
+        }
+        isSavingNotify = false
+    }
+
+    private func testNotify() async {
+        isTesting = true
+        message = nil
+        let result = await store.sendTestNotification()
+        message = result
+        messageIsError = false
+        isTesting = false
     }
 }

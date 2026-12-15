@@ -132,6 +132,16 @@ struct YuexiClient: Sendable {
         try await http.send("/api/persons/\(id)", method: "DELETE")
     }
 
+    /// 按人聚合的周期统计。键为人员 ID 的字符串。
+    func stats() async throws -> [String: YuexiCycleStats] {
+        let data = try await http.data("/api/stats")
+        do {
+            return try JSONDecoder().decode([String: YuexiCycleStats].self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("月汐统计：\(error.localizedDescription)")
+        }
+    }
+
     // MARK: - 每日记录
 
     func dailyLogs(personID: Int64) async throws -> [YuexiDailyLog] {

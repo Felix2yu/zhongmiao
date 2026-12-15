@@ -33,6 +33,93 @@ struct ShenshiTasksResponse: Codable, Sendable {
     var count: Int?
 }
 
+/// 单条任务的完整详情。`/api/tasks/{id}` 会把子任务、关联、标签一并装配回来。
+struct ShenshiTaskDetail: Codable, Hashable, Sendable, Identifiable {
+    var id: Int64
+    var title: String
+    var notes: String?
+    var status: String?
+    var priority: Int?
+    var dueDate: String?
+    var dueTime: String?
+    var listName: String?
+    var url: String?
+    var progress: Int?
+    var subtasks: [ShenshiSubtask]?
+    var links: [ShenshiTaskLink]?
+    var tags: [ShenshiTag]?
+    var createdAt: String?
+    var updatedAt: String?
+    var completedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, notes, status, priority, url, progress
+        case dueDate = "dueDate"
+        case dueTime = "dueTime"
+        case listName = "listName"
+        case subtasks, links, tags
+        case createdAt = "createdAt"
+        case updatedAt = "updatedAt"
+        case completedAt = "completedAt"
+    }
+
+    var isDone: Bool { status == "done" }
+}
+
+struct ShenshiSubtask: Codable, Hashable, Sendable, Identifiable {
+    var id: Int64
+    var taskId: Int64?
+    var parentId: Int64?
+    var title: String
+    var dueDate: String?
+    var done: Bool
+    var children: [ShenshiSubtask]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, done, children
+        case taskId = "taskId"
+        case parentId = "parentId"
+        case dueDate = "dueDate"
+    }
+
+    /// 展开成「深度 + 节点」的线性序列，列表里用缩进表达层级。
+    func flattened(depth: Int = 0) -> [(depth: Int, node: ShenshiSubtask)] {
+        var out: [(Int, ShenshiSubtask)] = [(depth, self)]
+        for child in children ?? [] {
+            out.append(contentsOf: child.flattened(depth: depth + 1))
+        }
+        return out
+    }
+}
+
+struct ShenshiTaskLink: Codable, Hashable, Sendable, Identifiable {
+    var id: Int64
+    var taskId: Int64?
+    var linkedTaskId: Int64?
+    var kind: String?
+    var title: String?
+    var status: String?
+    var listName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, title, status
+        case taskId = "taskId"
+        case linkedTaskId = "linkedTaskId"
+        case listName = "listName"
+    }
+
+    /// related 是互相关联，blocked_by 表示当前任务被对方阻塞。
+    var kindTitle: String {
+        kind == "blocked_by" ? "被阻塞" : "关联"
+    }
+}
+
+struct ShenshiTag: Codable, Hashable, Sendable, Identifiable {
+    var id: Int64
+    var name: String
+    var color: String?
+}
+
 struct ShenshiHabit: Codable, Hashable, Sendable, Identifiable {
     var id: Int64
     var name: String
@@ -88,6 +175,94 @@ struct ShenshiStats: Codable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case totalOpen, dueToday, overdue, doneToday, streakDays, completion
     }
+}
+
+/// 分组。可以嵌套，`lists` 是直属清单。
+struct ShenshiFolder: Codable, Hashable, Sendable, Identifiable {
+    var id: Int64
+    var parentId: Int64?
+    var name: String
+    var color: String?
+    var icon: String?
+    var sortOrder: Int?
+    var collapsed: Bool?
+    var archived: Bool?
+    var lists: [ShenshiList]?
+    var children: [ShenshiFolder]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, color, icon, collapsed, archived, lists, children
+        case parentId = "parentId"
+        case sortOrder = "sortOrder"
+    }
+}
+
+/// 清单：任务的直接归属容器。
+struct ShenshiList: Codable, Hashable, Sendable, Identifiable {
+    var id: Int64
+    var folderId: Int64?
+    var name: String
+    var color: String?
+    var icon: String?
+    var sortOrder: Int?
+    var archived: Bool?
+    var starred: Bool?
+    var taskCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, color, icon, archived, starred
+        case folderId = "folderId"
+        case sortOrder = "sortOrder"
+        case taskCount = "taskCount"
+    }
+}
+
+/// 标签列表项（比任务详情里的标签多一个未完成计数）。
+struct ShenshiTagSummary: Codable, Hashable, Sendable, Identifiable {
+    var id: Int64
+    var name: String
+    var color: String?
+    var taskCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, color
+        case taskCount = "taskCount"
+    }
+}
+
+struct ShenshiFoldersResponse: Codable, Sendable {
+    var folders: [ShenshiFolder]
+}
+
+struct ShenshiListsResponse: Codable, Sendable {
+    var lists: [ShenshiList]
+}
+
+struct ShenshiTagsResponse: Codable, Sendable {
+    var tags: [ShenshiTagSummary]
+}
+
+/// 每日复盘。
+struct ShenshiReview: Codable, Hashable, Sendable, Identifiable {
+    var reviewID: Int64?
+    var date: String
+    var mood: String?
+    var wins: String?
+    var blockers: String?
+    var tomorrow: String?
+    var updatedAt: String?
+
+    var id: String { date }
+
+    enum CodingKeys: String, CodingKey {
+        case date, mood, wins, blockers, tomorrow
+        case reviewID = "id"
+        case updatedAt = "updatedAt"
+    }
+}
+
+struct ShenshiReviewsResponse: Codable, Sendable {
+    var reviews: [ShenshiReview]
 }
 
 struct ShenshiSnapshot: Codable, Sendable {

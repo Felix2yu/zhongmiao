@@ -26,6 +26,28 @@ final class QbhiveModel {
         }
     }
 
+    enum Sort: String, CaseIterable, Identifiable {
+        case addedOn = "added_on"
+        case name
+        case size
+        case progress
+        case dlspeed
+        case upspeed
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .addedOn: "添加时间"
+            case .name: "名称"
+            case .size: "大小"
+            case .progress: "进度"
+            case .dlspeed: "下载速度"
+            case .upspeed: "上传速度"
+            }
+        }
+    }
+
     let service: ServiceDefinition
     let baseURL: URL
     let center: IntegrationCenter
@@ -36,7 +58,14 @@ final class QbhiveModel {
     private(set) var error: String?
     private(set) var busyHashes: Set<String> = []
     var filter: Filter = .all
+    var sort: Sort = .addedOn
+    var sortAscending = false
     var expandedHash: String?
+
+    // 全局限速。
+    private(set) var limiter: QbhiveLimiterConfig?
+    private(set) var isLoadingLimiter = false
+    private(set) var limiterError: String?
 
     init(service: ServiceDefinition, baseURL: URL, center: IntegrationCenter) {
         self.service = service
@@ -67,7 +96,10 @@ final class QbhiveModel {
         error = nil
         do {
             async let stats = client.stats()
-            async let torrents = client.torrents()
+            async let torrents = client.torrents(
+                sort: sort.rawValue,
+                reverse: !sortAscending
+            )
             let feeds = (try? await client.feeds()) ?? []
             let value = QbhiveSnapshot(
                 stats: try? await stats,
@@ -117,8 +149,24 @@ final class QbhiveModel {
         savePath: String,
         category: String,
         tags: String,
-        stopped: Bool
+        stopped: Bool,
+        isOffline: Bool = false
     ) async -> String? {
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qbhive",
+                kind: .qbhiveAddTorrent,
+                title: "添加下载：\(urls.prefix(40))",
+                payload: [
+                    "urls": urls,
+                    "save_path": savePath,
+                    "category": category,
+                    "tags": tags,
+                    "stopped": stopped ? "1" : "0"
+                ]
+            ))
+            return nil
+        }
         do {
             try await client.addTorrent(
                 urls: urls,
@@ -132,6 +180,51 @@ final class QbhiveModel {
         } catch {
             let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
             self.error = message
+            center.reportError(error, for: "qbhive")
+            return message
+        }
+    }
+
+    /// 删除任务。返回错误文案；nil 表示已提交并刷新。
+    func deleteTorrent(_ torrent: QbhiveTorrent, deleteFiles: Bool) async -> String? {
+        guard !busyHashes.contains(torrent.hash) else { return nil }
+        busyHashes.insert(torrent.hash)
+        defer { busyHashes.remove(torrent.hash) }
+        do {
+            try await client.deleteTorrent(hash: torrent.hash, deleteFiles: deleteFiles)
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            self.error = message
+            center.reportError(error, for: "qbhive")
+            return message
+        }
+    }
+
+    // MARK: - 全局限速
+
+    func loadLimiter() async {
+        guard !isLoadingLimiter else { return }
+        isLoadingLimiter = true
+        limiterError = nil
+        defer { isLoadingLimiter = false }
+        do {
+            limiter = try await client.limiterConfig()
+        } catch {
+            limiterError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "qbhive")
+        }
+    }
+
+    func saveLimiter(_ config: QbhiveLimiterConfig) async -> String? {
+        do {
+            try await client.saveLimiterConfig(config)
+            limiter = config
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            limiterError = message
             center.reportError(error, for: "qbhive")
             return message
         }

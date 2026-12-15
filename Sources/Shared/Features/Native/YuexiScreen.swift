@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 import ZhongmiaoCore
 
@@ -76,7 +77,8 @@ struct YuexiScreen: View {
                         state: state,
                         error: store.error ?? store.center.lastErrors["yuexi"],
                         onConfigure: { showCredential = true },
-                        onRetry: { Task { await store.refresh() } }
+                        onRetry: { Task { await store.refresh() } },
+                        isOffline: !model.network.isOnline
                     )
                     .listRowInsets(EdgeInsets())
                 }
@@ -127,6 +129,19 @@ struct YuexiScreen: View {
                     }
                 } header: {
                     Text("异常提示")
+                }
+            }
+
+            if !store.center.drafts(for: "yuexi").isEmpty {
+                Section {
+                    IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "yuexi")) {
+                        Task {
+                            await store.center.flushOfflineDrafts()
+                            await store.refresh()
+                        }
+                    }
+                } footer: {
+                    Text("离线期间记录的经期先存在本机，联网后自动同步。")
                 }
             }
 
@@ -199,10 +214,20 @@ struct YuexiScreen: View {
             } header: {
                 Text("记录历史")
             } footer: {
-                Text("可切换月份查看历史；统计与导出仍在网页版。")
+                Text("可切换月份查看历史；导出仍在网页版。")
             }
 
             Section {
+                NavigationLink {
+                    YuexiStatsView(
+                        baseURL: baseURL,
+                        center: store.center,
+                        persons: persons
+                    )
+                } label: {
+                    Label("周期统计", systemImage: "chart.bar.xaxis")
+                }
+
                 NavigationLink {
                     YuexiPersonManagerView(
                         baseURL: baseURL,
@@ -225,7 +250,7 @@ struct YuexiScreen: View {
                     Label("每日记录", systemImage: "calendar.badge.clock")
                 }
             } footer: {
-                Text("记录人与日记录入已可在原生完成；统计与导出仍在网页版。")
+                Text("记录人、日记录入与周期统计已可在原生完成；导出与异常分析仍在网页版。")
             }
 
             Section {
@@ -245,6 +270,7 @@ struct YuexiScreen: View {
             }
         }
         .navigationTitle(service.name)
+        .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -273,7 +299,9 @@ struct YuexiScreen: View {
         }
         .task {
             await store.loadCache()
-            await store.refreshIfNeeded()
+            if model.network.isOnline {
+                await store.refreshIfNeeded()
+            }
             await scheduleReminders()
         }
         .onChange(of: store.lastUpdated) { _, _ in
@@ -283,10 +311,19 @@ struct YuexiScreen: View {
             Task { await scheduleReminders() }
         }
         .refreshWhenIntegrationReady(center: store.center, serviceID: "yuexi") {
-            Task { await store.refresh() }
+            Task {
+                guard model.network.isOnline else { return }
+                await store.refresh()
+            }
         }
         .onChange(of: model.network.isOnline) { _, online in
-            if online { Task { await store.refresh() } }
+            guard online else { return }
+            Task {
+                await store.center.flushOfflineDrafts()
+                await store.refresh()
+                // 补发后把离线插入的临时记录换成服务端记录。
+                if monthRecords != nil { await loadMonth(monthDate) }
+            }
         }
         .sheet(isPresented: $showCredential) {
             CredentialSheet(definition: definition, service: service)
@@ -386,6 +423,36 @@ struct YuexiScreen: View {
         guard let personID else {
             actionError = "没有选中记录人。"
             return "没有选中记录人。"
+        }
+        if !model.network.isOnline {
+            let startDate = Self.dayString(start)
+            let endDateString = end.map(Self.dayString)
+            if var records = monthRecords ?? store.snapshot?.records {
+                let temp = YuexiRecord(
+                    id: -Int64(Date().timeIntervalSince1970),
+                    personId: personID,
+                    startDate: startDate,
+                    endDate: endDateString,
+                    effectiveEndDate: endDateString,
+                    note: note,
+                    createdAt: nil
+                )
+                records.records.insert(temp, at: 0)
+                monthRecords = records
+            }
+            store.center.enqueueDraft(OfflineDraft(
+                serviceID: "yuexi",
+                kind: .yuexiRecord,
+                title: "记录经期：\(startDate)",
+                payload: [
+                    "person_id": String(personID),
+                    "start_date": startDate,
+                    "end_date": endDateString ?? "",
+                    "note": note
+                ]
+            ))
+            actionError = nil
+            return nil
         }
         guard let cookie = await authorizedCookie() else {
             actionError = credentialError
@@ -1354,6 +1421,229 @@ private struct YuexiPersonEditorSheet: View {
             error = message
         } else {
             dismiss()
+        }
+    }
+}
+
+// MARK: - 周期统计
+
+/// 月汐的周期统计。只读展示服务端算好的均值、规律性与趋势，不做本地推算。
+struct YuexiStatsView: View {
+
+    let baseURL: URL
+    let center: IntegrationCenter
+    let persons: [YuexiPerson]
+
+    @State private var store: YuexiStatsModel
+
+    init(baseURL: URL, center: IntegrationCenter, persons: [YuexiPerson]) {
+        self.baseURL = baseURL
+        self.center = center
+        self.persons = persons
+        _store = State(initialValue: YuexiStatsModel(baseURL: baseURL, center: center))
+    }
+
+    var body: some View {
+        List {
+            if persons.isEmpty {
+                Section {
+                    Text("还没有记录人，先到「记录人」里添加一位。")
+                        .zmFont(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let error = store.error {
+                Section {
+                    Text(error)
+                        .zmFont(.caption)
+                        .foregroundStyle(.red)
+                    Button("重试") {
+                        Task { await store.load() }
+                    }
+                }
+            }
+
+            if store.isLoading && store.stats == nil {
+                Section {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在计算统计…")
+                            .zmFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            ForEach(persons) { person in
+                if let stats = store.stats?[String(person.id)] {
+                    personSections(person, stats: stats)
+                } else if store.stats != nil {
+                    Section(person.name) {
+                        Text("数据不足，先记录几次经期再来看。")
+                            .zmFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if store.stats != nil {
+                Section {
+                    Text("统计由月汐服务端按现有记录计算，刷新即更新；修改记录后回到本页会重新拉取。")
+                        .zmFont(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("周期统计")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            guard !persons.isEmpty else { return }
+            await store.load()
+        }
+        .refreshable {
+            guard !persons.isEmpty else { return }
+            await store.load()
+        }
+    }
+
+    @ViewBuilder
+    private func personSections(_ person: YuexiPerson, stats: YuexiCycleStats) -> some View {
+        Section {
+            HStack(spacing: 10) {
+                metric("平均周期", value: average(stats.avgCycleLength, unit: "天"))
+                metric("平均经期", value: average(stats.avgPeriodLength, unit: "天"))
+                metric("规律性", value: stats.regularity ?? "—")
+            }
+            LabeledContent("周期范围", value: range(stats))
+
+            if let points = stats.cycleLengths, !points.isEmpty {
+                Chart(points) { point in
+                    LineMark(
+                        x: .value("日期", point.label),
+                        y: .value("天数", point.value)
+                    )
+                    .foregroundStyle(.pink)
+                    .interpolationMethod(.catmullRom)
+
+                    PointMark(
+                        x: .value("日期", point.label),
+                        y: .value("天数", point.value)
+                    )
+                    .foregroundStyle(.pink)
+                }
+                .chartYAxisLabel("天")
+                .frame(height: 160)
+                .padding(.vertical, 4)
+            }
+        } header: {
+            Text(person.name)
+        } footer: {
+            if let points = stats.cycleLengths, !points.isEmpty {
+                Text("周期长度趋势：共 \(points.count) 个周期区间。")
+            }
+        }
+
+        if let points = stats.periodLengths, !points.isEmpty {
+            Section("经期长度") {
+                Chart(points) { point in
+                    BarMark(
+                        x: .value("日期", point.label),
+                        y: .value("天数", point.value)
+                    )
+                    .foregroundStyle(.orange)
+                }
+                .chartYAxisLabel("天")
+                .frame(height: 140)
+                .padding(.vertical, 4)
+            }
+        }
+
+        if let symptoms = stats.symptomCounts, !symptoms.isEmpty {
+            Section("症状次数") {
+                ForEach(symptoms.sorted { $0.value > $1.value }, id: \.key) { item in
+                    HStack {
+                        Text(item.key)
+                            .zmFont(.subheadline)
+                        Spacer()
+                        Text("\(item.value) 次")
+                            .zmFont(.caption, monospacedDigit: true)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func metric(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .zmFont(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .zmFont(.headline, weight: .semibold, monospacedDigit: true)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color.pink.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func average(_ value: Double?, unit: String) -> String {
+        guard let value else { return "—" }
+        return String(format: "%.1f", value) + unit
+    }
+
+    private func range(_ stats: YuexiCycleStats) -> String {
+        guard let min = stats.minCycleLength, let max = stats.maxCycleLength else {
+            return "—"
+        }
+        if let count = stats.cycleCount {
+            return "\(min)–\(max) 天 · 基于 \(count) 次"
+        }
+        return "\(min)–\(max) 天"
+    }
+}
+
+@MainActor
+@Observable
+final class YuexiStatsModel {
+
+    let baseURL: URL
+    let center: IntegrationCenter
+
+    private(set) var stats: [String: YuexiCycleStats]?
+    private(set) var isLoading = false
+    private(set) var error: String?
+
+    init(baseURL: URL, center: IntegrationCenter) {
+        self.baseURL = baseURL
+        self.center = center
+    }
+
+    func load() async {
+        guard !isLoading else { return }
+        isLoading = true
+        error = nil
+        defer { isLoading = false }
+
+        var cookie = center.credential(for: "yuexi")?.cookieHeader
+        if cookie == nil {
+            await center.reauthenticateIfPossible(serviceID: "yuexi", baseURL: baseURL)
+            cookie = center.credential(for: "yuexi")?.cookieHeader
+        }
+        guard let cookie else {
+            error = "月汐登录已失效，请到设置 → 月汐重新验证。"
+            return
+        }
+        do {
+            stats = try await YuexiClient(baseURL: baseURL, cookie: cookie).stats()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "yuexi")
         }
     }
 }

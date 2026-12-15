@@ -21,8 +21,19 @@ struct QingyeClient: Sendable {
         try await get("/tasks/upcoming", query: [URLQueryItem(name: "days", value: String(days))])
     }
 
-    func careLogs(limit: Int = 30) async throws -> [QingyeCareLog] {
-        try await get("/care-logs", query: [URLQueryItem(name: "limit", value: String(limit))])
+    /// 任务列表。`includeDone` 为真时连同已停用的任务一起返回，
+    /// 用来在原生端看完整历史，而不是只取未来 14 天。
+    func tasks(includeDone: Bool = false, plantID: Int? = nil) async throws -> [QingyeTask] {
+        var query = [URLQueryItem(name: "includeDone", value: includeDone ? "true" : "false")]
+        if let plantID { query.append(URLQueryItem(name: "plantId", value: String(plantID))) }
+        return try await get("/tasks", query: query)
+    }
+
+    /// 养护日志。带 `plantID` 时服务端返回该植物的全部记录并忽略 limit。
+    func careLogs(limit: Int = 30, plantID: Int? = nil) async throws -> [QingyeCareLog] {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let plantID { query.append(URLQueryItem(name: "plantId", value: String(plantID))) }
+        return try await get("/care-logs", query: query)
     }
 
     func completeTask(id: Int, note: String) async throws -> QingyeTask {
@@ -192,6 +203,39 @@ struct QingyeClient: Sendable {
     private struct PostponeBody: Encodable {
         let days: Int
         let note: String
+    }
+
+    // MARK: - 设置
+
+    func settings() async throws -> QingyeSettings {
+        try await get("/settings")
+    }
+
+    /// 只更新工作日，偏好由服务端保持原值。
+    func updateWorkdays(_ days: [Int]) async throws -> QingyeSettings {
+        let body = try JSONSerialization.data(withJSONObject: ["workdays": days.sorted()])
+        return try await put("/settings", body: body)
+    }
+
+    func saveNotifyURL(_ url: String) async throws -> QingyeSettings {
+        let body = try JSONSerialization.data(withJSONObject: ["url": url])
+        return try await put("/settings/notify", body: body)
+    }
+
+    func saveDigestHour(_ hour: Int) async throws -> QingyeSettings {
+        let body = try JSONSerialization.data(withJSONObject: ["hour": hour])
+        return try await put("/settings/digest-hour", body: body)
+    }
+
+    func testNotification() async throws -> String {
+        let data = try await http.data("/notify/test", method: "POST", body: Data("{}".utf8))
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        if let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+           let message = object["message"] as? String,
+           !message.isEmpty {
+            return message
+        }
+        return "测试通知已发送"
     }
 
     private func get<T: Decodable>(

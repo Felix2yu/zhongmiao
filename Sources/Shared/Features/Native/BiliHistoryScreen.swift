@@ -57,13 +57,27 @@ struct BiliHistoryScreen: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
             }
 
+            if !store.center.drafts(for: "bili-history").isEmpty {
+                Section {
+                    IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "bili-history")) {
+                        Task {
+                            await store.center.flushOfflineDrafts()
+                            await store.refresh()
+                        }
+                    }
+                } footer: {
+                    Text("离线期间删除的记录先在本机隐藏，联网后自动提交到哔哩。")
+                }
+            }
+
             if let error = store.error {
                 Section {
                     IntegrationStatusBanner(
                         state: store.center.state(for: "bili-history"),
                         error: error,
                         onConfigure: {},
-                        onRetry: { Task { await store.refresh() } }
+                        onRetry: { Task { await store.refresh() } },
+                        isOffline: !model.network.isOnline
                     )
                     .listRowInsets(EdgeInsets())
                 }
@@ -177,6 +191,7 @@ struct BiliHistoryScreen: View {
             }
         }
         .navigationTitle(service.name)
+        .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -192,9 +207,11 @@ struct BiliHistoryScreen: View {
         }
         .task {
             await store.loadCache()
-            await store.refreshIfNeeded()
+            if model.network.isOnline {
+                await store.refreshIfNeeded()
+                await loadCategories()
+            }
             filteredRecords = store.snapshot?.records ?? []
-            await loadCategories()
         }
         .onChange(of: store.lastUpdated) { _, _ in
             if query.isEmpty {
@@ -202,14 +219,19 @@ struct BiliHistoryScreen: View {
             }
         }
         .onChange(of: model.network.isOnline) { _, online in
-            if online { Task { await store.refresh() } }
+            guard online else { return }
+            Task {
+                await store.center.flushOfflineDrafts()
+                await store.refresh()
+                filteredRecords = store.snapshot?.records ?? []
+            }
         }
         .sheet(item: $selectedRecord) { record in
             BiliVideoDetailSheet(record: record, baseURL: baseURL) {
                 selectedRecord = nil
                 filteredRecords.removeAll { $0.id == record.id }
                 searchResults.removeAll { $0.id == record.id }
-                Task { await store.refresh() }
+                if model.network.isOnline { Task { await store.refresh() } }
             }
         }
     }
@@ -367,6 +389,7 @@ struct BiliHistoryScreen: View {
 private struct BiliVideoDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
 
     let record: BiliHistoryRecord
     let baseURL: URL
@@ -564,6 +587,17 @@ private struct BiliVideoDetailSheet: View {
 
     private func delete() async {
         guard let bvid = record.bvid, !bvid.isEmpty, !isDeleting else { return }
+        if !model.network.isOnline {
+            model.integrations.enqueueDraft(OfflineDraft(
+                serviceID: "bili-history",
+                kind: .biliHistoryDelete,
+                title: "删除观看记录：\(record.title)",
+                payload: ["bvid": bvid]
+            ))
+            onDeleted()
+            dismiss()
+            return
+        }
         isDeleting = true
         defer { isDeleting = false }
         do {

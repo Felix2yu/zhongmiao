@@ -44,12 +44,21 @@ struct DiarumScreen: View {
     @State private var isUploadingMedia = false
     @State private var showMediaLibrary = false
     @State private var showPolish = false
+    @State private var showCalendar = false
 
     // 搜索
     @State private var query = ""
+    @State private var searchScenario = ""
     @State private var hits: [DiarumSearchHit] = []
     @State private var isSearching = false
     @State private var searchError: String?
+
+    // 往年今日 / 随机穿越
+    @State private var showShowcase = false
+    @State private var showcaseTitle = ""
+    @State private var showcaseDiaries: [DiarumDiary] = []
+    @State private var showcaseError: String?
+    @State private var isLoadingShowcase = false
 
     init(
         service: ServiceDefinition,
@@ -94,9 +103,18 @@ struct DiarumScreen: View {
                         state: state,
                         error: store.error ?? store.center.lastErrors["diarum"],
                         onConfigure: { showCredential = true },
-                        onRetry: { Task { await store.refresh() } }
+                        onRetry: { Task { await store.refresh() } },
+                        isOffline: !model.network.isOnline
                     )
                     .listRowInsets(EdgeInsets())
+                }
+            }
+
+            if !store.center.drafts(for: "diarum").isEmpty {
+                Section {
+                    IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "diarum")) {
+                        Task { await store.center.flushOfflineDrafts() }
+                    }
                 }
             }
 
@@ -116,6 +134,7 @@ struct DiarumScreen: View {
             }
         }
         .navigationTitle(service.name)
+        .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -133,6 +152,20 @@ struct DiarumScreen: View {
                         showMediaLibrary = true
                     } label: {
                         Label("媒体库", systemImage: "photo.on.rectangle")
+                    }
+                    .disabled(client() == nil)
+
+                    Button {
+                        Task { await loadOnThisDay() }
+                    } label: {
+                        Label("往年今日", systemImage: "clock.arrow.circlepath")
+                    }
+                    .disabled(client() == nil)
+
+                    Button {
+                        Task { await loadRandomDiary() }
+                    } label: {
+                        Label("随机穿越", systemImage: "shuffle")
                     }
                     .disabled(client() == nil)
 
@@ -172,12 +205,18 @@ struct DiarumScreen: View {
         }
         .task(id: nativeTarget?.identifier) {
             await store.loadCache()
-            await store.refreshIfNeeded()
+            if model.network.isOnline {
+                await store.refreshIfNeeded()
+            }
             // 点通知「今天还没写日记」进来时，目标就是今天；带上别的日期时按那天走。
             if let date = Self.targetDate(nativeTarget) {
                 selectedDate = date
             }
-            await loadEntry(selectedDate)
+            if model.network.isOnline {
+                await loadEntry(selectedDate)
+            } else {
+                applyCachedEntry(selectedDate)
+            }
             await scheduleReminder()
         }
         .onChange(of: store.lastUpdated) { _, _ in
@@ -188,6 +227,7 @@ struct DiarumScreen: View {
         }
         .refreshWhenIntegrationReady(center: store.center, serviceID: "diarum") {
             Task {
+                guard model.network.isOnline else { return }
                 await store.refresh()
                 // 冷启动时凭据是异步登录出来的，登录完成前不要覆盖用户正在写的内容。
                 if !isDirty { await loadEntry(selectedDate) }
@@ -210,11 +250,34 @@ struct DiarumScreen: View {
                 }
             }
         }
+        .sheet(isPresented: $showShowcase) {
+            DiarumShowcaseSheet(
+                title: showcaseTitle,
+                diaries: showcaseDiaries,
+                error: showcaseError,
+                isLoading: isLoadingShowcase
+            ) { dateString in
+                showShowcase = false
+                jump(to: dateString)
+            }
+        }
         .sheet(isPresented: $showPolish) {
             if let jwt = store.center.credential(for: "diarum")?.jwt, !jwt.isEmpty {
                 DiarumPolishSheet(original: text, baseURL: baseURL, jwt: jwt) { polished in
                     text = polished
                     saveNote = "已采用润色结果，记得保存"
+                }
+            }
+        }
+        .sheet(isPresented: $showCalendar) {
+            if let jwt = store.center.credential(for: "diarum")?.jwt, !jwt.isEmpty {
+                DiarumCalendarSheet(
+                    baseURL: baseURL,
+                    jwt: jwt,
+                    initialDate: selectedDate
+                ) { date in
+                    showCalendar = false
+                    switchTo(date)
                 }
             }
         }
@@ -258,13 +321,28 @@ struct DiarumScreen: View {
 
                 Spacer()
 
-                VStack(spacing: 2) {
-                    Text(dateTitle)
-                        .zmFont(.subheadline, weight: .semibold)
-                    Text(dateSubtitle)
-                        .zmFont(.caption2)
-                        .foregroundStyle(.secondary)
+                Button {
+                    if client() == nil {
+                        showCredential = true
+                    } else {
+                        showCalendar = true
+                    }
+                } label: {
+                    VStack(spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(dateTitle)
+                                .zmFont(.subheadline, weight: .semibold)
+                            Image(systemName: "calendar")
+                                .zmFont(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(dateSubtitle)
+                            .zmFont(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("选择日期")
                 // 标题文案跟着系统语言走，断言不了；给一个稳定的 ISO 值。
                 .accessibilityIdentifier("diarum.dateLabel")
                 .accessibilityValue(currentDateString)
@@ -484,6 +562,17 @@ struct DiarumScreen: View {
                 }
             }
 
+            Picker("场景", selection: $searchScenario) {
+                Text("全部场景").tag("")
+                ForEach(Self.scenarioOptions, id: \.self) { option in
+                    Text(option).tag(option)
+                }
+            }
+            .pickerStyle(.menu)
+            .onChange(of: searchScenario) { _, _ in
+                Task { await search() }
+            }
+
             if isSearching {
                 HStack {
                     ProgressView().controlSize(.small)
@@ -639,9 +728,16 @@ struct DiarumScreen: View {
 
     private func loadEntry(_ date: Date) async {
         selectedDate = date
-        isLoadingEntry = true
         loadError = nil
         saveNote = nil
+
+        // 离线时从快照里的最近日记兜底，找不到就明确说这一天没有缓存。
+        if !model.network.isOnline {
+            applyCachedEntry(date)
+            return
+        }
+
+        isLoadingEntry = true
         defer { isLoadingEntry = false }
 
         var client = self.client()
@@ -682,6 +778,19 @@ struct DiarumScreen: View {
         }
     }
 
+    /// 离线兜底：快照里只保留最近几篇，能找到就先显示，找不到明确提示。
+    private func applyCachedEntry(_ date: Date) {
+        let key = QiansiLocalDate.dayString(date)
+        let cached = store.snapshot?.recent.first { $0.date == key }
+            ?? (store.snapshot?.today?.date == key ? store.snapshot?.today : nil)
+        if let cached {
+            apply(cached)
+            loadError = nil
+        } else {
+            loadError = "当前离线，这一天没有缓存。联网后可以读取。"
+        }
+    }
+
     private func apply(_ diary: DiarumDiary?) {
         baseline = diary
         text = diary?.content ?? ""
@@ -702,6 +811,28 @@ struct DiarumScreen: View {
         isSaving = true
         saveNote = nil
         defer { isSaving = false }
+
+        // 离线时先存草稿，联网后由中心按顺序补发，避免正文丢失。
+        if !model.network.isOnline {
+            let metadataAvailable = loadError == nil
+            store.center.enqueueDraft(OfflineDraft(
+                serviceID: "diarum",
+                kind: .diarumDiary,
+                title: "日记 \(currentDateString)",
+                payload: [
+                    "date": currentDateString,
+                    "content": text,
+                    "mood": metadataAvailable ? String(mood) : "",
+                    "scenarios": metadataAvailable
+                        ? Array(scenarios).sorted().joined(separator: "\u{1F}")
+                        : "",
+                    "tags": metadataAvailable ? currentTags.joined(separator: "\u{1F}") : ""
+                ]
+            ))
+            saveNote = "已离线保存，联网后自动补发"
+            return
+        }
+
         do {
             if !force, let updated = baseline?.updated {
                 let latest = try await client.diary(date: currentDateString)
@@ -762,9 +893,12 @@ struct DiarumScreen: View {
         text += tag
     }
 
-    private func search() async {        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+    private func search() async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scenario = searchScenario
+        guard !trimmed.isEmpty || !scenario.isEmpty else {
             hits = []
+            searchError = nil
             return
         }
         guard let client = client() else { return }
@@ -772,10 +906,46 @@ struct DiarumScreen: View {
         searchError = nil
         defer { isSearching = false }
         do {
-            hits = try await client.search(trimmed)
+            hits = try await client.search(trimmed, scenario: scenario.isEmpty ? nil : scenario)
         } catch {
             hits = []
             searchError = error.localizedDescription
+        }
+    }
+
+    private func loadOnThisDay() async {
+        guard let client = client() else { return }
+        showcaseTitle = "往年今日"
+        showcaseDiaries = []
+        showcaseError = nil
+        isLoadingShowcase = true
+        showShowcase = true
+        defer { isLoadingShowcase = false }
+        do {
+            showcaseDiaries = try await client.onThisDay(
+                date: QiansiLocalDate.dayString(selectedDate)
+            )
+        } catch {
+            showcaseError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func loadRandomDiary() async {
+        guard let client = client() else { return }
+        showcaseTitle = "随机穿越"
+        showcaseDiaries = []
+        showcaseError = nil
+        isLoadingShowcase = true
+        showShowcase = true
+        defer { isLoadingShowcase = false }
+        do {
+            if let diary = try await client.randomDiary(
+                excludeDate: QiansiLocalDate.dayString(.now)
+            ) {
+                showcaseDiaries = [diary]
+            }
+        } catch {
+            showcaseError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
         }
     }
 
@@ -820,44 +990,99 @@ private struct DiarumMediaLibrarySheet: View {
     let jwt: String
     let onInsert: (DiarumMedia) -> Void
 
+    private enum Mode: String, CaseIterable, Identifiable {
+        case library
+        case trash
+
+        var id: String { rawValue }
+        var title: String { self == .library ? "媒体库" : "回收站" }
+    }
+
+    @State private var mode: Mode = .library
     @State private var items: [DiarumMedia] = []
     @State private var isLoading = false
     @State private var error: String?
     @State private var selected: DiarumMedia?
+    @State private var page = 1
+    @State private var hasMore = false
+    @State private var pendingAction: DiarumMedia?
+    @State private var showEmptyConfirm = false
+    @State private var message: String?
 
     private let columns = [GridItem(.adaptive(minimum: 100), spacing: 8)]
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                if let error {
-                    Text(error)
-                        .zmFont(.caption)
-                        .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
-                }
-                LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(items) { media in
-                        Button {
-                            selected = media
-                        } label: {
-                            DiarumMediaThumb(media: media, baseURL: baseURL, jwt: jwt)
-                        }
-                        .buttonStyle(.plain)
+            VStack(spacing: 0) {
+                Picker("范围", selection: $mode) {
+                    ForEach(Mode.allCases) { item in
+                        Text(item.title).tag(item)
                     }
                 }
+                .pickerStyle(.segmented)
                 .padding(.horizontal)
-            }
-            .overlay {
-                if isLoading && items.isEmpty {
-                    ProgressView()
-                } else if items.isEmpty && !isLoading {
-                    ContentUnavailableView(
-                        "还没有媒体",
-                        systemImage: "photo.on.rectangle",
-                        description: Text("在日记里点「插入照片」上传后，会出现在这里。")
-                    )
+                .padding(.vertical, 8)
+
+                ScrollView {
+                    if let error {
+                        Text(error)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal)
+                    }
+                    if let message {
+                        Text(message)
+                            .zmFont(.caption)
+                            .foregroundStyle(.green)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal)
+                    }
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(items) { media in
+                            Button {
+                                if mode == .library {
+                                    selected = media
+                                } else {
+                                    pendingAction = media
+                                }
+                            } label: {
+                                DiarumMediaThumb(media: media, baseURL: baseURL, jwt: jwt)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+
+                    if hasMore {
+                        Button {
+                            Task { await load(reset: false) }
+                        } label: {
+                            if isLoading {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text("加载更多")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .padding(.vertical, 12)
+                    }
+                }
+                .refreshable { await load(reset: true) }
+                .overlay {
+                    if isLoading && items.isEmpty {
+                        ProgressView()
+                    } else if items.isEmpty && !isLoading {
+                        ContentUnavailableView(
+                            mode == .library ? "还没有媒体" : "回收站是空的",
+                            systemImage: mode == .library ? "photo.on.rectangle" : "trash",
+                            description: Text(
+                                mode == .library
+                                    ? "在日记里点「插入照片」上传后，会出现在这里。"
+                                    : "媒体库中删除的图片会先放到这里，可以恢复或彻底删除。"
+                            )
+                        )
+                    }
                 }
             }
             .navigationTitle("媒体库")
@@ -868,9 +1093,15 @@ private struct DiarumMediaLibrarySheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
+                if mode == .trash && !items.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("清空", role: .destructive) {
+                            showEmptyConfirm = true
+                        }
+                    }
+                }
             }
-            .task { await load() }
-            .refreshable { await load() }
+            .task(id: mode) { await load(reset: true) }
             .sheet(item: $selected) { media in
                 DiarumMediaDetailSheet(media: media, baseURL: baseURL, jwt: jwt) {
                     onInsert(media)
@@ -880,15 +1111,95 @@ private struct DiarumMediaLibrarySheet: View {
                     selected = nil
                 }
             }
+            .confirmationDialog(
+                "这条媒体在回收站里",
+                isPresented: Binding(
+                    get: { pendingAction != nil },
+                    set: { if !$0 { pendingAction = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingAction
+            ) { media in
+                Button("恢复到媒体库") {
+                    Task { await restore(media) }
+                }
+                Button("彻底删除", role: .destructive) {
+                    Task { await deletePermanently(media) }
+                }
+                Button("取消", role: .cancel) { pendingAction = nil }
+            } message: { _ in
+                Text("恢复后回到媒体库；彻底删除不可撤销。")
+            }
+            .confirmationDialog("清空回收站？", isPresented: $showEmptyConfirm, titleVisibility: .visible) {
+                Button("清空", role: .destructive) {
+                    Task { await emptyTrash() }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("回收站里的媒体会被彻底删除，无法恢复。")
+            }
         }
     }
 
-    private func load() async {
+    private func load(reset: Bool) async {
+        guard !isLoading else { return }
         isLoading = true
+        error = nil
+        if reset {
+            page = 1
+            hasMore = false
+        }
         defer { isLoading = false }
+
         do {
-            let page = try await DiarumClient(baseURL: baseURL, jwt: jwt).media(page: 1, perPage: 60)
-            items = page.items
+            let client = DiarumClient(baseURL: baseURL, jwt: jwt)
+            let currentPage = page
+            let result = mode == .library
+                ? try await client.media(page: currentPage, perPage: 50)
+                : try await client.trashedMedia(page: currentPage, perPage: 50)
+            if reset {
+                items = result.items
+            } else {
+                items.append(contentsOf: result.items)
+            }
+            hasMore = (result.totalPages ?? 1) > currentPage
+            if hasMore { page = currentPage + 1 }
+            message = nil
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func restore(_ media: DiarumMedia) async {
+        pendingAction = nil
+        do {
+            _ = try await DiarumClient(baseURL: baseURL, jwt: jwt).restoreMedia(id: media.id)
+            items.removeAll { $0.id == media.id }
+            message = "已恢复到媒体库"
+            error = nil
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func deletePermanently(_ media: DiarumMedia) async {
+        pendingAction = nil
+        do {
+            try await DiarumClient(baseURL: baseURL, jwt: jwt).permanentlyDeleteMedia(id: media.id)
+            items.removeAll { $0.id == media.id }
+            message = "已彻底删除"
+            error = nil
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func emptyTrash() async {
+        do {
+            let deleted = try await DiarumClient(baseURL: baseURL, jwt: jwt).emptyTrash()
+            items = []
+            hasMore = false
+            message = "已彻底删除 \(deleted) 条媒体"
             error = nil
         } catch {
             self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
@@ -1119,4 +1430,293 @@ private func diarumPlatformImage(_ data: Data) -> Image? {
     #else
     return nil
     #endif
+}
+
+// MARK: - 月历
+
+/// 月历：一次拉一整月的「有没有写」，点一天直接切到那天编辑。
+private struct DiarumCalendarSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let baseURL: URL
+    let jwt: String
+    let initialDate: Date
+    let onPick: (Date) -> Void
+
+    @State private var month: Date
+    @State private var entries: [String: DiarumMonthEntry] = [:]
+    @State private var isLoading = false
+    @State private var error: String?
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
+
+    init(baseURL: URL, jwt: String, initialDate: Date, onPick: @escaping (Date) -> Void) {
+        self.baseURL = baseURL
+        self.jwt = jwt
+        self.initialDate = initialDate
+        self.onPick = onPick
+        let calendar = Calendar.current
+        let start = calendar.date(from: calendar.dateComponents([.year, .month], from: initialDate)) ?? initialDate
+        _month = State(initialValue: start)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                header
+                HStack(spacing: 4) {
+                    ForEach(weekdaySymbols, id: \.self) { symbol in
+                        Text(symbol)
+                            .zmFont(.caption2, weight: .medium)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 6) {
+                        ForEach(Array(days.enumerated()), id: \.offset) { _, day in
+                            if let day {
+                                dayCell(day)
+                            } else {
+                                Color.clear.frame(height: 42)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+
+                    if let error {
+                        Text(error)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
+                            .padding(.top, 8)
+                    }
+                }
+
+                Text("实心圆表示那天写了日记，空心圆表示只记了心情等元数据。")
+                    .zmFont(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
+            .navigationTitle("月历")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .task(id: month) {
+                await load()
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Button {
+                shiftMonth(-1)
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                Text(month.formatted(.dateTime.year().month(.wide)))
+                    .zmFont(.headline)
+                if isLoading {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+
+            Spacer()
+
+            Button {
+                shiftMonth(1)
+            } label: {
+                Image(systemName: "chevron.right")
+            }
+            .buttonStyle(.plain)
+            .disabled(isCurrentMonth)
+        }
+        .padding(.top, 6)
+    }
+
+    @ViewBuilder
+    private func dayCell(_ day: Date) -> some View {
+        let key = QiansiLocalDate.dayString(day)
+        let entry = entries[key]
+        let hasContent = entry?.hasContent == true
+        let hasEntry = entry != nil
+        let isSelected = Calendar.current.isDate(day, inSameDayAs: initialDate)
+        let isToday = Calendar.current.isDateInToday(day)
+
+        Button {
+            onPick(day)
+        } label: {
+            VStack(spacing: 3) {
+                Text(day.formatted(.dateTime.day()))
+                    .zmFont(.caption, weight: hasContent ? .semibold : .regular)
+                    .foregroundStyle(isSelected ? Color.white : (hasEntry ? Color.primary : Color.secondary))
+
+                Circle()
+                    .fill(hasContent ? (isSelected ? Color.white : Color.accentColor) : Color.clear)
+                    .overlay {
+                        if hasEntry && !hasContent {
+                            Circle().strokeBorder(isSelected ? Color.white : Color.accentColor, lineWidth: 1)
+                        }
+                    }
+                    .frame(width: 5, height: 5)
+            }
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background {
+                if isSelected {
+                    Circle().fill(Color.accentColor)
+                } else if isToday {
+                    Circle().strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(day.formatted(.dateTime.year().month().day()))
+        .accessibilityValue(hasContent ? "已写日记" : (hasEntry ? "有记录" : "没有日记"))
+    }
+
+    private var days: [Date?] {
+        let calendar = Calendar.current
+        guard let range = calendar.range(of: .day, in: .month, for: month) else { return [] }
+        let weekday = calendar.component(.weekday, from: month)
+        let leading = (weekday - calendar.firstWeekday + 7) % 7
+        var result: [Date?] = Array(repeating: nil, count: leading)
+        for day in range {
+            result.append(calendar.date(byAdding: .day, value: day - 1, to: month))
+        }
+        return result
+    }
+
+    private var weekdaySymbols: [String] {
+        let calendar = Calendar.current
+        let symbols = calendar.veryShortWeekdaySymbols
+        let offset = calendar.firstWeekday - 1
+        return Array(symbols[offset...] + symbols[..<offset])
+    }
+
+    private var isCurrentMonth: Bool {
+        let calendar = Calendar.current
+        return calendar.isDate(month, equalTo: .now, toGranularity: .month)
+    }
+
+    private func shiftMonth(_ delta: Int) {
+        guard let next = Calendar.current.date(byAdding: .month, value: delta, to: month) else { return }
+        month = next
+    }
+
+    private func load() async {
+        guard !isLoading else { return }
+        isLoading = true
+        error = nil
+        defer { isLoading = false }
+        let calendar = Calendar.current
+        guard let range = calendar.range(of: .day, in: .month, for: month),
+              let end = calendar.date(byAdding: .day, value: range.count - 1, to: month) else {
+            return
+        }
+        do {
+            let list = try await DiarumClient(baseURL: baseURL, jwt: jwt)
+                .monthEntries(from: month, to: end)
+            entries = Dictionary(uniqueKeysWithValues: list.map { ($0.date, $0) })
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+// MARK: - 往年今日 / 随机穿越
+
+private struct DiarumShowcaseSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let title: String
+    let diaries: [DiarumDiary]
+    let error: String?
+    let isLoading: Bool
+    let onOpen: (String) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if isLoading {
+                    Section {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在翻找…")
+                                .zmFont(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let error {
+                    Section {
+                        Text(error)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
+                    }
+                } else if diaries.isEmpty {
+                    Section {
+                        EmptyStateView(
+                            symbol: "clock",
+                            title: "没有找到日记",
+                            message: "换个日期或者先多写几篇，再回来看看。"
+                        )
+                        .listRowBackground(Color.clear)
+                    }
+                } else {
+                    Section {
+                        ForEach(diaries, id: \.identity) { diary in
+                            Button {
+                                onOpen(diary.date)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text(diary.date)
+                                            .zmFont(.caption2, monospacedDigit: true)
+                                            .foregroundStyle(.secondary)
+                                        Spacer()
+                                        if let mood = diary.mood, mood > 0 {
+                                            Text(String(repeating: "★", count: mood))
+                                                .zmFont(.caption2)
+                                                .foregroundStyle(.orange)
+                                        }
+                                    }
+                                    Text(diary.content ?? "（无正文）")
+                                        .zmFont(.caption)
+                                        .lineLimit(4)
+                                        .foregroundStyle(.primary)
+                                }
+                                .padding(.vertical, 2)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(title)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+    }
 }

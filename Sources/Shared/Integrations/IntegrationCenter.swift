@@ -67,6 +67,12 @@ final class IntegrationCenter {
     /// 提醒时刻/开关变更后 +1，打开中的原生页据此重排。
     private(set) var reminderRevision = 0
 
+    /// 离线草稿：网络不可用时先落本地，联网后按顺序补发。
+    private(set) var offlineDrafts: [OfflineDraft] = OfflineDraftStore.load()
+    /// 由 AppModel 注入，返回服务基址，避免中心直接依赖地址设置。
+    var baseURLProvider: (@MainActor (String) -> URL?)?
+    private var isFlushingDrafts = false
+
     private let scheduler = IntegrationReminderScheduler()
     /// 由 AppModel 注册：用持久化快照重建某服务的提醒计划，不依赖页面是否打开。
     private var reminderRebuilders: [String: @MainActor () async -> Void] = [:]
@@ -519,5 +525,236 @@ final class IntegrationCenter {
 
     func pendingReminderIdentifiers() async -> [String] {
         await scheduler.pendingIdentifiers()
+    }
+
+    // MARK: - 离线草稿
+
+    func drafts(for serviceID: String) -> [OfflineDraft] {
+        offlineDrafts.filter { $0.serviceID == serviceID }
+    }
+
+    func enqueueDraft(_ draft: OfflineDraft) {
+        offlineDrafts.append(draft)
+        OfflineDraftStore.save(offlineDrafts)
+    }
+
+    /// 幕间离线修改按记录合并。
+    ///
+    /// 同一场演出可能先改观看状态、再改评分；补发时只做一次读—改—写，
+    /// 也不会因为多条草稿的顺序把先改的字段盖回去。
+    func enqueueMujianUpdate(
+        recordID: String,
+        recordTitle: String,
+        watched: Bool? = nil,
+        rating: Int? = nil
+    ) {
+        let title: String
+        if let rating {
+            title = rating > 0 ? "评分 \(rating) 星：\(recordTitle)" : "清除评分：\(recordTitle)"
+        } else if let watched {
+            title = "标记\(watched ? "已观看" : "未观看")：\(recordTitle)"
+        } else {
+            title = recordTitle
+        }
+
+        if let index = offlineDrafts.firstIndex(where: {
+            $0.serviceID == "mujian"
+                && $0.kind == .mujianRecordUpdate
+                && $0.payload["id"] == recordID
+        }) {
+            var draft = offlineDrafts[index]
+            if let watched { draft.payload["watched"] = watched ? "1" : "0" }
+            if let rating { draft.payload["rating"] = String(rating) }
+            draft.title = title
+            offlineDrafts[index] = draft
+        } else {
+            var payload = ["id": recordID]
+            if let watched { payload["watched"] = watched ? "1" : "0" }
+            if let rating { payload["rating"] = String(rating) }
+            offlineDrafts.append(OfflineDraft(
+                serviceID: "mujian",
+                kind: .mujianRecordUpdate,
+                title: title,
+                payload: payload
+            ))
+        }
+        OfflineDraftStore.save(offlineDrafts)
+    }
+
+    func removeDraft(_ id: UUID) {
+        offlineDrafts.removeAll { $0.id == id }
+        OfflineDraftStore.save(offlineDrafts)
+    }
+
+    /// 按创建顺序补发。网络仍不可用时保留草稿并停止本轮；
+    /// 服务端明确拒绝（非传输错误）时移除并记录错误，避免无限重试。
+    func flushOfflineDrafts() async {
+        guard !offlineDrafts.isEmpty, !isFlushingDrafts else { return }
+        isFlushingDrafts = true
+        defer { isFlushingDrafts = false }
+
+        for draft in offlineDrafts.sorted(by: { $0.createdAt < $1.createdAt }) {
+            do {
+                try await send(draft)
+                removeDraft(draft.id)
+            } catch {
+                if let apiError = error as? IntegrationAPIError, apiError.isConnectivityFailure {
+                    break
+                }
+                lastErrors[draft.serviceID] = (error as? IntegrationAPIError)?.userMessage
+                    ?? error.localizedDescription
+                removeDraft(draft.id)
+            }
+        }
+    }
+
+    private func send(_ draft: OfflineDraft) async throws {
+        guard let baseURL = baseURLProvider?(draft.serviceID) else {
+            throw IntegrationAPIError.notConfigured
+        }
+        switch draft.kind {
+        case .huozhiTransaction:
+            guard let jwt = credential(for: "huozhi")?.jwt, !jwt.isEmpty else {
+                throw IntegrationAPIError.unauthorized
+            }
+            let kind = HuozhiEntryKind(rawValue: draft.payload["kind"] ?? "expense") ?? .expense
+            let value = HuozhiDraft(
+                kind: kind,
+                amount: Decimal(string: draft.payload["amount"] ?? "0", locale: Locale(identifier: "en_US_POSIX")) ?? 0,
+                bookID: Int(draft.payload["book_id"] ?? "") ?? 0,
+                accountID: Int(draft.payload["account_id"] ?? "") ?? 0,
+                toAccountID: Int(draft.payload["to_account_id"] ?? ""),
+                categoryID: Int(draft.payload["category_id"] ?? "") ?? 0,
+                date: draft.payload["date"] ?? "",
+                note: draft.payload["note"] ?? ""
+            )
+            _ = try await HuozhiClient(baseURL: baseURL, jwt: jwt)
+                .create(value, currency: draft.payload["currency"])
+
+        case .diarumDiary:
+            guard let jwt = credential(for: "diarum")?.jwt, !jwt.isEmpty else {
+                throw IntegrationAPIError.unauthorized
+            }
+            let scenarios = draft.payload["scenarios"].map { value in
+                value.split(separator: "\u{1F}").map(String.init)
+            }
+            let tags = draft.payload["tags"].map { value in
+                value.split(separator: "\u{1F}").map(String.init)
+            }
+            _ = try await DiarumClient(baseURL: baseURL, jwt: jwt).save(
+                date: draft.payload["date"] ?? "",
+                content: draft.payload["content"] ?? "",
+                mood: Int(draft.payload["mood"] ?? ""),
+                scenarios: scenarios,
+                tags: tags
+            )
+
+        case .shenshiTask:
+            let token = credential(for: "shenshi")?.bearer ?? ""
+            _ = try await ShenshiClient(baseURL: baseURL, token: token).createTask(
+                title: draft.payload["title"] ?? "",
+                notes: draft.payload["notes"] ?? "",
+                dueDate: draft.payload["due_date"],
+                priority: Int(draft.payload["priority"] ?? "") ?? 0,
+                clientID: draft.payload["client_id"] ?? draft.id.uuidString
+            )
+
+        case .mujianRecordUpdate:
+            guard let recordID = draft.payload["id"], !recordID.isEmpty else {
+                throw IntegrationAPIError.notConfigured
+            }
+            let watched = draft.payload["watched"].map { $0 == "1" || $0 == "true" }
+            let rating = draft.payload["rating"].flatMap(Int.init)
+            // 两个字段都没有时不要发空 PUT——那只会白跑一次读—改—写。
+            guard watched != nil || rating != nil else { return }
+            let token = credential(for: "mujian")?.bearer ?? ""
+            _ = try await MujianClient(baseURL: baseURL, token: token).update(
+                id: recordID,
+                watched: watched,
+                rating: rating,
+                label: "幕间离线同步"
+            )
+
+        case .qingyeCareLog:
+            guard let plantID = Int(draft.payload["plant_id"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            let at = draft.payload["at"].flatMap(Double.init).map { Date(timeIntervalSince1970: $0) } ?? .now
+            _ = try await QingyeClient(baseURL: baseURL).addCareLog(
+                plantID: plantID,
+                type: draft.payload["type"] ?? "",
+                title: draft.payload["title"] ?? "",
+                note: draft.payload["note"] ?? "",
+                at: at
+            )
+
+        case .chaxinAddRepo:
+            let fullName = draft.payload["full_name"] ?? ""
+            guard !fullName.isEmpty else { throw IntegrationAPIError.notConfigured }
+            _ = try await ChaxinClient(baseURL: baseURL).addRepo(fullName: fullName)
+
+        case .qbhiveAddTorrent:
+            let urls = draft.payload["urls"] ?? ""
+            guard !urls.isEmpty else { throw IntegrationAPIError.notConfigured }
+            try await QbhiveClient(baseURL: baseURL, token: credential(for: "qbhive")?.bearer ?? "").addTorrent(
+                urls: urls,
+                savePath: draft.payload["save_path"] ?? "",
+                category: draft.payload["category"] ?? "",
+                tags: draft.payload["tags"] ?? "",
+                stopped: draft.payload["stopped"] == "1"
+            )
+
+        case .yuexiRecord:
+            guard let personID = Int64(draft.payload["person_id"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            guard let cookie = credential(for: "yuexi")?.cookieHeader, !cookie.isEmpty else {
+                throw IntegrationAPIError.unauthorized
+            }
+            let rawEnd = draft.payload["end_date"]
+            _ = try await YuexiClient(baseURL: baseURL, cookie: cookie).createRecord(
+                personID: personID,
+                startDate: draft.payload["start_date"] ?? "",
+                endDate: (rawEnd?.isEmpty ?? true) ? nil : rawEnd,
+                note: draft.payload["note"] ?? ""
+            )
+
+        case .biliHistoryDelete:
+            let bvid = draft.payload["bvid"] ?? ""
+            guard !bvid.isEmpty else { throw IntegrationAPIError.notConfigured }
+            try await BiliHistoryClient(baseURL: baseURL).deleteHistory(bvids: [bvid])
+        }
+    }
+}
+
+/// 离线草稿的本机持久化。与缓存分开放，避免清理缓存时把未发送的写入丢掉。
+private enum OfflineDraftStore {
+
+    private static var fileURL: URL? {
+        guard let base = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else { return nil }
+        let directory = base.appendingPathComponent("Zhongmiao", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appendingPathComponent("offline-drafts.json")
+    }
+
+    static func load() -> [OfflineDraft] {
+        guard let fileURL,
+              let data = try? Data(contentsOf: fileURL) else { return [] }
+        return (try? JSONDecoder().decode([OfflineDraft].self, from: data)) ?? []
+    }
+
+    static func save(_ drafts: [OfflineDraft]) {
+        guard let fileURL else { return }
+        guard !drafts.isEmpty else {
+            try? FileManager.default.removeItem(at: fileURL)
+            return
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(drafts) else { return }
+        try? data.write(to: fileURL, options: .atomic)
     }
 }

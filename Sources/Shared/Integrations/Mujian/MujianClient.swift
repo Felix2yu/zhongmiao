@@ -13,6 +13,27 @@ struct MujianClient: Sendable {
         try await decode("/dashboard", label: "幕间看板")
     }
 
+    /// 某月的日历事件。
+    func calendar(year: Int, month: Int) async throws -> [MujianCalendarEvent] {
+        try await decode(
+            "/calendar",
+            query: [
+                URLQueryItem(name: "year", value: String(year)),
+                URLQueryItem(name: "month", value: String(month))
+            ],
+            label: "幕间日历"
+        )
+    }
+
+    /// 年度观演报告。
+    func yearlyReport(year: Int) async throws -> MujianYearlyReport {
+        try await decode(
+            "/analytics/yearly",
+            query: [URLQueryItem(name: "year", value: String(year))],
+            label: "幕间年度报告"
+        )
+    }
+
     /// 演出列表。`query` 走服务端过滤，分页用 limit/offset。
     func records(query: String = "", limit: Int = 30, offset: Int = 0) async throws -> MujianRecordList {
         var items = [
@@ -30,15 +51,36 @@ struct MujianClient: Sendable {
         try await decode("/records/\(id)", label: "幕间演出详情")
     }
 
+    /// 全量记录。用于离线镜像——列表接口只分页，离线时没有“下一页”可翻。
+    /// 返回的是完整记录（评分、演员、备注都在），离线详情无需再请求。
+    func allRecords() async throws -> [MujianRecord] {
+        let data = try await http.data("/records/all", timeout: 30)
+        return try decodeRecordLike(data, label: "幕间全部记录")
+    }
+
     /// 只改「已观看」。
     ///
     /// 服务端的 `PUT /records/{id}` 虽然注释写着「部分更新」，实际只对 `date` 生效：
     /// 没带的字段会被写成零值（实测只发 `{"watched":true}` 会把剧目名、座位、分类全清空）。
     /// 所以这里先取原始 JSON，只改 `watched` 再整份回写，未识别的字段也一并保留。
     func setWatched(id: String, watched: Bool) async throws -> MujianRecord {
+        try await update(id: id, watched: watched, label: "幕间更新观看状态")
+    }
+
+    /// 读—改—写一组可离线修改的字段（观看状态、评分）。
+    ///
+    /// 离线草稿补发也走这里：先拿服务端最新对象，只覆盖草稿里的字段，
+    /// 其余字段（包括客户端不认识的新字段）原样回写。
+    func update(
+        id: String,
+        watched: Bool? = nil,
+        rating: Int? = nil,
+        label: String = "幕间更新演出"
+    ) async throws -> MujianRecord {
         var object = try await rawRecord(id: id)
-        object["watched"] = watched
-        return try await put(id: id, object: object, label: "幕间更新观看状态")
+        if let watched { object["watched"] = watched }
+        if let rating { object["rating"] = rating }
+        return try await put(id: id, object: object, label: label)
     }
 
     /// 编辑一场演出。同样走读—改—写，只覆盖表单里改过的字段。
@@ -202,6 +244,18 @@ struct MujianClient: Sendable {
     }
 
     // MARK: - 解码
+
+    /// 批量删除演出记录，返回实际删除数量。
+    func batchDeleteRecords(ids: [String]) async throws -> Int {
+        let body = try JSONSerialization.data(withJSONObject: ["ids": ids])
+        let data = try await http.data("/records/batch/delete", method: "POST", body: body)
+        struct Response: Decodable { var deleted: Int }
+        do {
+            return try JSONDecoder().decode(Response.self, from: data).deleted
+        } catch {
+            throw IntegrationAPIError.decoding("幕间批量删除：\(error.localizedDescription)")
+        }
+    }
 
     private func decode<T: Decodable>(
         _ path: String,

@@ -57,7 +57,8 @@ struct LiuxiaScreen: View {
                         state: store.center.state(for: "liuxia"),
                         error: error,
                         onConfigure: { showCredential = true },
-                        onRetry: { Task { await store.refresh() } }
+                        onRetry: { Task { await store.refresh() } },
+                        isOffline: !model.network.isOnline
                     )
                     .listRowInsets(EdgeInsets())
                 }
@@ -93,6 +94,7 @@ struct LiuxiaScreen: View {
             }
         }
         .navigationTitle(service.name)
+        .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -108,7 +110,8 @@ struct LiuxiaScreen: View {
         }
         .task {
             await store.loadCache()
-            // 缓存跨天会把「今天」标错，直接重取。
+            // 缓存跨天会把「今天」标错，直接重取；离线时先看缓存。
+            guard model.network.isOnline else { return }
             if let cached = store.snapshot?.cachedDay, cached != QiansiLocalDate.dayString(.now) {
                 await store.refresh()
             } else {
@@ -116,7 +119,10 @@ struct LiuxiaScreen: View {
             }
         }
         .refreshWhenIntegrationReady(center: store.center, serviceID: "liuxia") {
-            Task { await store.refresh() }
+            Task {
+                guard model.network.isOnline else { return }
+                await store.refresh()
+            }
         }
         .onChange(of: model.network.isOnline) { _, online in
             if online { Task { await store.refresh() } }

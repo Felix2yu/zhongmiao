@@ -42,6 +42,7 @@ targets:
     dependencies:
       - package: ZhongmiaoCore
       - target: ZhongmiaoWidget
+      - target: ZhongmiaoShare
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: im.yufei.zhongmiao
@@ -50,6 +51,14 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         INFOPLIST_KEY_CFBundleDisplayName: 众妙
+    # App Group：分享扩展读主 App 存的「留影链接文件」安全作用域书签。
+    # 个人免费签名档不支持 iCloud 能力，不能用 ubiquity 容器；用户经文件选择器
+    # 授权的 iCloud Drive 文件不受此限。
+    entitlements:
+      path: Config/Zhongmiao.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.im.yufei.zhongmiao
     info:
       path: Config/Info-iOS.plist
       properties:
@@ -115,6 +124,12 @@ targets:
         PRODUCT_NAME: ZhongmiaoWidget
         # 扩展不单独归档，由主 App 内嵌。
         SKIP_INSTALL: YES
+    # 小组件读取主 App 写入的只读快照，需要与 App 相同的 App Group 容器。
+    entitlements:
+      path: Config/ZhongmiaoWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.im.yufei.zhongmiao
     info:
       path: Config/Info-Widget.plist
       properties:
@@ -125,6 +140,43 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
         NSSupportsLiveActivities: true
+
+  # 系统分享 → 众妙：抽取/清洗视频链接，写入 iCloud 容器的
+  # Documents/Bili/links.txt，由 Mac 上的留影轮询消费。
+  ZhongmiaoShare:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: Sources/Share
+    dependencies:
+      - package: ZhongmiaoCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: im.yufei.zhongmiao.share
+        PRODUCT_NAME: ZhongmiaoShare
+        # 扩展不单独归档，由主 App 内嵌。
+        SKIP_INSTALL: YES
+    entitlements:
+      path: Config/ZhongmiaoShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.im.yufei.zhongmiao
+    info:
+      path: Config/Info-Share.plist
+      properties:
+        CFBundleDisplayName: 众妙
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: zh_CN
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # 收「链接」与「纯文本」两类分享（B 站等 App 的分享文案是标题 + 链接的文本）。
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
 
   ZhongmiaoMac:
     type: application

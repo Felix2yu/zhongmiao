@@ -148,6 +148,39 @@ struct YuexiRecords: Codable, Hashable, Sendable {
     }
 }
 
+/// 一个周期数据点（周期长度或经期长度）。label 是起始日期。
+struct YuexiCyclePoint: Codable, Hashable, Sendable, Identifiable {
+    var label: String
+    var value: Double
+
+    var id: String { label + "|" + String(value) }
+}
+
+/// 服务端按人聚合的周期统计（`/api/stats`）。键是人员 ID 的字符串。
+struct YuexiCycleStats: Codable, Hashable, Sendable {
+    var avgCycleLength: Double?
+    var minCycleLength: Int?
+    var maxCycleLength: Int?
+    var avgPeriodLength: Double?
+    var cycleCount: Int?
+    var cycleLengths: [YuexiCyclePoint]?
+    var periodLengths: [YuexiCyclePoint]?
+    var regularity: String?
+    var symptomCounts: [String: Int]?
+
+    enum CodingKeys: String, CodingKey {
+        case regularity
+        case avgCycleLength = "avg_cycle_length"
+        case minCycleLength = "min_cycle_length"
+        case maxCycleLength = "max_cycle_length"
+        case avgPeriodLength = "avg_period_length"
+        case cycleCount = "cycle_count"
+        case cycleLengths = "cycle_lengths"
+        case periodLengths = "period_lengths"
+        case symptomCounts = "symptom_counts"
+    }
+}
+
 /// 每日记录：流量、症状、体重体温。flow_level 1=少 / 2=中 / 3=多。
 struct YuexiDailyLog: Codable, Hashable, Sendable, Identifiable {
     var id: Int64

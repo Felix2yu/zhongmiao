@@ -55,15 +55,44 @@ struct DiarumClient: Sendable {
         }
     }
 
-    func search(_ query: String) async throws -> [DiarumSearchHit] {
-        let data = try await http.data(
-            "/diaries/search",
-            query: [URLQueryItem(name: "q", value: query)]
-        )
+    func search(_ query: String, scenario: String? = nil) async throws -> [DiarumSearchHit] {
+        var items = [URLQueryItem(name: "q", value: query)]
+        if let scenario, !scenario.isEmpty {
+            items.append(URLQueryItem(name: "scenario", value: scenario))
+        }
+        let data = try await http.data("/diaries/search", query: items)
         do {
             return try JSONDecoder().decode(DiarumSearchResponse.self, from: data).results
         } catch {
             throw IntegrationAPIError.decoding("吾身搜索：\(error.localizedDescription)")
+        }
+    }
+
+    /// 往年今日：同月同日的所有日记。
+    func onThisDay(date: String) async throws -> [DiarumDiary] {
+        let data = try await http.data(
+            "/diaries/on-this-day",
+            query: [URLQueryItem(name: "date", value: date)]
+        )
+        do {
+            return try JSONDecoder().decode(DiarumOnThisDayResponse.self, from: data).diaries ?? []
+        } catch {
+            throw IntegrationAPIError.decoding("吾身往年今日：\(error.localizedDescription)")
+        }
+    }
+
+    /// 随机穿越。没有可抽取的日记时返回 nil。
+    func randomDiary(excludeDate: String? = nil) async throws -> DiarumDiary? {
+        var items: [URLQueryItem] = []
+        if let excludeDate, !excludeDate.isEmpty {
+            items.append(URLQueryItem(name: "exclude_date", value: excludeDate))
+        }
+        let data = try await http.data("/diaries/random", query: items)
+        do {
+            let diary = try JSONDecoder().decode(DiarumDiary.self, from: data)
+            return diary.exists == false ? nil : diary
+        } catch {
+            throw IntegrationAPIError.decoding("吾身随机日记：\(error.localizedDescription)")
         }
     }
 
@@ -76,6 +105,22 @@ struct DiarumClient: Sendable {
             return try JSONDecoder().decode(DiarumStats.self, from: data)
         } catch {
             throw IntegrationAPIError.decoding("吾身统计：\(error.localizedDescription)")
+        }
+    }
+
+    /// 某段日期里哪些天写过日记。月历一次拉一整月，不逐日请求。
+    func monthEntries(from: Date, to: Date) async throws -> [DiarumMonthEntry] {
+        let data = try await http.data(
+            "/diaries/exists",
+            query: [
+                URLQueryItem(name: "start", value: QiansiLocalDate.dayString(from)),
+                URLQueryItem(name: "end", value: QiansiLocalDate.dayString(to))
+            ]
+        )
+        do {
+            return try JSONDecoder().decode(DiarumExistsResponse.self, from: data).entries ?? []
+        } catch {
+            throw IntegrationAPIError.decoding("吾身月历：\(error.localizedDescription)")
         }
     }
 
@@ -123,6 +168,41 @@ struct DiarumClient: Sendable {
 
     func deleteMedia(id: String) async throws {
         try await http.send("/media/\(id)", method: "DELETE")
+    }
+
+    func trashedMedia(page: Int = 1, perPage: Int = 50) async throws -> DiarumMediaPage {
+        let data = try await http.data(
+            "/media/trash",
+            query: [
+                URLQueryItem(name: "page", value: String(page)),
+                URLQueryItem(name: "perPage", value: String(perPage))
+            ]
+        )
+        do {
+            return try JSONDecoder().decode(DiarumMediaPage.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("吾身媒体回收站：\(error.localizedDescription)")
+        }
+    }
+
+    func restoreMedia(id: String) async throws -> DiarumMedia {
+        let data = try await http.data("/media/\(id)/restore", method: "POST")
+        do {
+            return try JSONDecoder().decode(DiarumMedia.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("吾身恢复媒体：\(error.localizedDescription)")
+        }
+    }
+
+    func permanentlyDeleteMedia(id: String) async throws {
+        try await http.send("/media/\(id)/permanent", method: "DELETE")
+    }
+
+    /// 清空回收站，返回彻底删除的数量。
+    func emptyTrash() async throws -> Int {
+        let data = try await http.data("/media/trash", method: "DELETE")
+        struct Response: Decodable { var deleted: Int }
+        return (try? JSONDecoder().decode(Response.self, from: data).deleted) ?? 0
     }
 
     /// AI 润色。服务端未配置 AI 时返回 503。

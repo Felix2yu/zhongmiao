@@ -12,6 +12,8 @@ struct ServiceScreen: View {
 
     let service: ServiceDefinition
     let initialURL: URL
+    /// 从哪进来的（原生页兜底、页面菜单、通知…），只用于本机诊断。
+    let source: String
 
     @Environment(AppModel.self) private var model
     #if os(iOS)
@@ -19,6 +21,7 @@ struct ServiceScreen: View {
     #endif
     @State private var web: WebAppModel
     @State private var sheet: Sheet?
+    @State private var visitStartedAt: Date?
 
     private enum Sheet: String, Identifiable {
         case settings
@@ -27,9 +30,10 @@ struct ServiceScreen: View {
         var id: String { rawValue }
     }
 
-    init(service: ServiceDefinition, initialURL: URL) {
+    init(service: ServiceDefinition, initialURL: URL, source: String = "服务入口") {
         self.service = service
         self.initialURL = initialURL
+        self.source = source
         _web = State(initialValue: WebAppModel(service: service, initialURL: initialURL))
     }
 
@@ -97,6 +101,20 @@ struct ServiceScreen: View {
             web.reloadFromOrigin()
         }
         #endif
+        .onAppear {
+            guard visitStartedAt == nil else { return }
+            visitStartedAt = .now
+            model.appendLog("网页兜底：\(service.name)（\(source)）")
+        }
+        .onDisappear {
+            guard let start = visitStartedAt else { return }
+            visitStartedAt = nil
+            model.recordWebVisit(
+                service: service,
+                source: source,
+                seconds: Date().timeIntervalSince(start)
+            )
+        }
         .task {
             web.updatePolicy(keepsExternalLinksInApp: model.settings.keepExternalLinksInApp)
             // 回调先接好再加载首屏，桥事件就不会在装配间隙丢失。

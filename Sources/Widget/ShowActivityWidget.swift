@@ -7,6 +7,9 @@ import ZhongmiaoCore
 struct ZhongmiaoWidgetBundle: WidgetBundle {
     var body: some Widget {
         ShowActivityWidget()
+        TodayTasksWidget()
+        PlantCareWidget()
+        DownloadsWidget()
     }
 }
 
@@ -239,4 +242,253 @@ extension ShowPhase {
         case .ended: "已结束"
         }
     }
+}
+
+// MARK: - 主屏小组件
+
+private struct WidgetSnapshotEntry: TimelineEntry {
+    let date: Date
+    let snapshot: WidgetSnapshot
+}
+
+private struct WidgetSnapshotProvider: TimelineProvider {
+
+    func placeholder(in context: Context) -> WidgetSnapshotEntry {
+        WidgetSnapshotEntry(date: .now, snapshot: .placeholder)
+    }
+
+    func getSnapshot(
+        in context: Context,
+        completion: @escaping (WidgetSnapshotEntry) -> Void
+    ) {
+        completion(WidgetSnapshotEntry(
+            date: .now,
+            snapshot: WidgetSnapshotStore.load() ?? .placeholder
+        ))
+    }
+
+    func getTimeline(
+        in context: Context,
+        completion: @escaping (Timeline<WidgetSnapshotEntry>) -> Void
+    ) {
+        let entry = WidgetSnapshotEntry(
+            date: .now,
+            snapshot: WidgetSnapshotStore.load() ?? .placeholder
+        )
+        // 数据由主 App 刷新时写入；这里只做低频兜底重载。
+        let next = Date().addingTimeInterval(30 * 60)
+        completion(Timeline(entries: [entry], policy: .after(next)))
+    }
+}
+
+/// 慎始：今天与逾期任务。
+struct TodayTasksWidget: Widget {
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "TodayTasksWidget", provider: WidgetSnapshotProvider()) { entry in
+            TodayTasksView(snapshot: entry.snapshot)
+                .containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("今日任务")
+        .description("慎始里今天与逾期的任务，点开直达原生页。")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+/// 青野集：最近要做的养护。
+struct PlantCareWidget: Widget {
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "PlantCareWidget", provider: WidgetSnapshotProvider()) { entry in
+            PlantCareView(snapshot: entry.snapshot)
+                .containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("植物养护")
+        .description("青野集里即将到期的浇水、施肥与喷雾。")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+/// 蜂巢：下载进度。
+struct DownloadsWidget: Widget {
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "DownloadsWidget", provider: WidgetSnapshotProvider()) { entry in
+            DownloadsView(snapshot: entry.snapshot)
+                .containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("下载进度")
+        .description("蜂巢的活动任务数与当前上下行速度。")
+        .supportedFamilies([.systemSmall])
+    }
+}
+
+private struct TodayTasksView: View {
+
+    let snapshot: WidgetSnapshot
+
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            WidgetHeader(
+                title: "今日任务",
+                symbol: "checklist",
+                badge: snapshot.tasks.isEmpty ? nil : "\(snapshot.tasks.count)"
+            )
+
+            if snapshot.tasks.isEmpty {
+                Text("今天没有待办")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            } else {
+                ForEach(Array(snapshot.tasks.prefix(family == .systemSmall ? 3 : 5))) { task in
+                    HStack(spacing: 6) {
+                        Image(systemName: task.isOverdue ? "exclamationmark.circle.fill" : "circle")
+                            .font(.caption2)
+                            .foregroundStyle(task.isOverdue ? .orange : .secondary)
+                        Text(task.title)
+                            .font(.caption)
+                            .lineLimit(1)
+                        Spacer(minLength: 2)
+                        if let due = task.dueLabel {
+                            Text(due)
+                                .font(.caption2)
+                                .foregroundStyle(task.isOverdue ? .orange : .secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .widgetURL(URL(string: "zhongmiao://service/shenshi"))
+    }
+}
+
+private struct PlantCareView: View {
+
+    let snapshot: WidgetSnapshot
+
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            WidgetHeader(
+                title: "植物养护",
+                symbol: "leaf",
+                badge: snapshot.plants.isEmpty ? nil : "\(snapshot.plants.count)"
+            )
+
+            if snapshot.plants.isEmpty {
+                Text("最近没有养护任务")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            } else {
+                ForEach(Array(snapshot.plants.prefix(family == .systemSmall ? 3 : 5))) { item in
+                    HStack(spacing: 6) {
+                        Image(systemName: item.isOverdue ? "drop.fill" : "drop")
+                            .font(.caption2)
+                            .foregroundStyle(item.isOverdue ? .orange : .green)
+                        Text(item.plantName)
+                            .font(.caption)
+                            .lineLimit(1)
+                        Text(item.action)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 2)
+                        if let due = item.dueLabel {
+                            Text(due)
+                                .font(.caption2)
+                                .foregroundStyle(item.isOverdue ? .orange : .secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .widgetURL(URL(string: "zhongmiao://service/qingye"))
+    }
+}
+
+private struct DownloadsView: View {
+
+    let snapshot: WidgetSnapshot
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            WidgetHeader(
+                title: "下载",
+                symbol: "arrow.down.circle",
+                badge: nil
+            )
+
+            if let downloads = snapshot.downloads {
+                Text("\(downloads.activeCount) 个活动任务")
+                    .font(.headline)
+                    .monospacedDigit()
+                Text("共 \(downloads.totalCount) 个")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 2)
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.down")
+                        .font(.caption2)
+                    Text(widgetSpeed(downloads.downloadSpeed))
+                        .font(.caption)
+                        .monospacedDigit()
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up")
+                        .font(.caption2)
+                    Text(widgetSpeed(downloads.uploadSpeed))
+                        .font(.caption)
+                        .monospacedDigit()
+                }
+                .foregroundStyle(.secondary)
+            } else {
+                Text("还没有下载数据")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            }
+        }
+        .widgetURL(URL(string: "zhongmiao://service/qbhive"))
+    }
+}
+
+private struct WidgetHeader: View {
+
+    let title: String
+    let symbol: String
+    let badge: String?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(.caption2)
+            Text(title)
+                .font(.caption.weight(.semibold))
+            Spacer(minLength: 2)
+            if let badge {
+                Text(badge)
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .foregroundStyle(.secondary)
+    }
+}
+
+private func widgetSpeed(_ value: Double) -> String {
+    if value <= 0 { return "0 KB/s" }
+    let megabytes = value / 1_048_576
+    if megabytes >= 1 {
+        return String(format: "%.1f MB/s", megabytes)
+    }
+    return String(format: "%.0f KB/s", value / 1024)
 }

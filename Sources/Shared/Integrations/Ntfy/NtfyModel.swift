@@ -12,6 +12,30 @@ struct NtfySnapshot: Codable, Sendable {
 @Observable
 final class NtfyModel {
 
+    enum PriorityFilter: String, CaseIterable, Identifiable {
+        case all
+        case high
+        case urgent
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .all: "全部优先级"
+            case .high: "高优先级（≥4）"
+            case .urgent: "紧急（5）"
+            }
+        }
+
+        var minimum: Int? {
+            switch self {
+            case .all: nil
+            case .high: 4
+            case .urgent: 5
+            }
+        }
+    }
+
     let service: ServiceDefinition
     let baseURL: URL
     let center: IntegrationCenter
@@ -23,8 +47,12 @@ final class NtfyModel {
     private(set) var lastUpdated: Date?
     private(set) var isLoading = false
     private(set) var error: String?
+    private(set) var isBatchBusy = false
     var query = ""
     var expandedID: String?
+    var priorityFilter: PriorityFilter = .all
+    var isSelecting = false
+    var selectedIDs: Set<String> = []
 
     init(service: ServiceDefinition, baseURL: URL, center: IntegrationCenter) {
         self.service = service
@@ -146,13 +174,73 @@ final class NtfyModel {
 
     var visibleMessages: [NtfyMessage] {
         let source = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? messages : searchResults
-        return source.enumerated().sorted { lhs, rhs in
+        let filtered = source.filter { message in
+            guard let minimum = priorityFilter.minimum else { return true }
+            return (message.priority ?? 3) >= minimum
+        }
+        return filtered.enumerated().sorted { lhs, rhs in
             let lhsTime = lhs.element.time ?? Int.min
             let rhsTime = rhs.element.time ?? Int.min
             if lhsTime != rhsTime { return lhsTime > rhsTime }
             return lhs.offset > rhs.offset
         }
         .map(\.element)
+    }
+
+    func toggleSelection(_ message: NtfyMessage) {
+        guard let id = message.id else { return }
+        if selectedIDs.contains(id) {
+            selectedIDs.remove(id)
+        } else {
+            selectedIDs.insert(id)
+        }
+    }
+
+    func selectAllVisible() {
+        selectedIDs = Set(visibleMessages.compactMap(\.id))
+    }
+
+    func clearSelection() {
+        selectedIDs.removeAll()
+        isSelecting = false
+    }
+
+    /// 把选中的消息标记为已读。ntfy 的「已读」等价于从服务端清除。
+    func markReadSelected() async {
+        guard !selectedIDs.isEmpty, let topic = selectedTopic else { return }
+        let ids = Array(selectedIDs)
+        isBatchBusy = true
+        defer { isBatchBusy = false }
+        do {
+            try await client.markRead(topic: topic, ids: ids)
+            messages.removeAll { selectedIDs.contains($0.id ?? "") }
+            searchResults.removeAll { selectedIDs.contains($0.id ?? "") }
+            selectedIDs.removeAll()
+            await saveCache()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "ntfy")
+        }
+    }
+
+    func deleteSelected() async {
+        guard !selectedIDs.isEmpty, let topic = selectedTopic else { return }
+        let targets = visibleMessages.filter { selectedIDs.contains($0.id ?? "") }
+        isBatchBusy = true
+        defer { isBatchBusy = false }
+        do {
+            for message in targets {
+                guard let id = message.id else { continue }
+                try await client.delete(topic: message.topic ?? topic, id: id)
+            }
+            messages.removeAll { selectedIDs.contains($0.id ?? "") }
+            searchResults.removeAll { selectedIDs.contains($0.id ?? "") }
+            selectedIDs.removeAll()
+            await saveCache()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "ntfy")
+        }
     }
 
     func markAllRead() async {

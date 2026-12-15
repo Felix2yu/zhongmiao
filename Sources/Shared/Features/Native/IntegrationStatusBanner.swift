@@ -32,6 +32,9 @@ struct IntegrationStatusBanner: View {
     let error: String?
     let onConfigure: () -> Void
     var onRetry: (() -> Void)?
+    /// 已知离线时，请求失败是预期内的，不再报成「刷新失败」；
+    /// 凭据失效仍照常提示。
+    var isOffline = false
 
     var body: some View {
         if let content {
@@ -91,6 +94,7 @@ struct IntegrationStatusBanner: View {
     private var content: Content? {
         switch state {
         case .noAuth:
+            if isOffline { return nil }
             guard let error else { return nil }
             return Content(
                 title: "刷新失败",
@@ -101,6 +105,7 @@ struct IntegrationStatusBanner: View {
                 showsConfigure: false
             )
         case .valid:
+            if isOffline { return nil }
             guard let error else { return nil }
             return Content(
                 title: "刷新失败，显示上次数据",

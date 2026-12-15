@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 import ZhongmiaoCore
 
@@ -13,9 +14,21 @@ struct HuozhiScreen: View {
     @State private var showCredential = false
     @State private var entry: EntryRequest?
     @State private var expandedTransactionID: Int?
+    @State private var editingTransaction: HuozhiTransaction?
+    @State private var showTransactionFilter = false
+    @State private var keywordText = ""
     @State private var showBookComposer = false
     @State private var bookName = ""
     @State private var actionError: String?
+    @State private var showStatistics = false
+    @State private var budgetEditRequest: BudgetEditRequest?
+    @State private var showDeletedTransactions = false
+    @State private var pendingDeleteTransaction: HuozhiTransaction?
+
+    private struct BudgetEditRequest: Identifiable {
+        let id = UUID()
+        var budget: HuozhiBudget?
+    }
 
     private struct EntryRequest: Identifiable {
         let id = UUID()
@@ -48,7 +61,8 @@ struct HuozhiScreen: View {
                         state: state,
                         error: store.error ?? store.center.lastErrors["huozhi"],
                         onConfigure: { showCredential = true },
-                        onRetry: { Task { await store.refresh() } }
+                        onRetry: { Task { await store.refresh() } },
+                        isOffline: !model.network.isOnline
                     )
                     .listRowInsets(EdgeInsets())
                 }
@@ -59,6 +73,14 @@ struct HuozhiScreen: View {
                     Text(actionError)
                         .zmFont(.caption)
                         .foregroundStyle(.red)
+                }
+            }
+
+            if !store.center.drafts(for: "huozhi").isEmpty {
+                Section {
+                    IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "huozhi")) {
+                        Task { await store.center.flushOfflineDrafts() }
+                    }
                 }
             }
 
@@ -104,14 +126,23 @@ struct HuozhiScreen: View {
                 }
             }
 
-            if !store.budgets.isEmpty {
-                Section {
-                    ForEach(store.budgets) { budget in
+            Section {
+                ForEach(store.budgets) { budget in
+                    Button {
+                        budgetEditRequest = BudgetEditRequest(budget: budget)
+                    } label: {
                         budgetRow(budget)
                     }
-                } header: {
-                    Text("预算")
+                    .buttonStyle(.plain)
                 }
+                Button {
+                    budgetEditRequest = BudgetEditRequest(budget: nil)
+                } label: {
+                    Label("新建预算", systemImage: "plus.circle")
+                        .zmFont(.subheadline)
+                }
+            } header: {
+                Text("预算")
             }
 
             if !store.creditCards.isEmpty {
@@ -148,12 +179,55 @@ struct HuozhiScreen: View {
                 }
             }
 
-            if store.recentGroups.isEmpty {
+            Section {
+                transactionFilterBar
+                    .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+            } header: {
+                HStack {
+                    Text("流水")
+                    Spacer()
+                    Button("回收站") {
+                        showDeletedTransactions = true
+                    }
+                    .zmFont(.caption2)
+                    .textCase(nil)
+                }
+            }
+
+            if let error = store.transactionError {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("流水加载失败", systemImage: "exclamationmark.triangle")
+                            .zmFont(.caption, weight: .medium)
+                            .foregroundStyle(.orange)
+                        Text(error)
+                            .zmFont(.caption2)
+                            .foregroundStyle(.secondary)
+                        Button("重试") {
+                            Task { await store.reloadTransactions() }
+                        }
+                        .zmFont(.caption)
+                    }
+                }
+            }
+
+            if store.isLoadingTransactions && store.recentGroups.isEmpty {
+                Section {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在加载流水…")
+                            .zmFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if store.recentGroups.isEmpty {
                 Section {
                     EmptyStateView(
                         symbol: "list.bullet.rectangle",
-                        title: "还没有流水",
-                        message: "记一笔支出、收入或转账，会直接同步到货殖。"
+                        title: store.transactionFilter.isActive ? "没有符合条件的流水" : "还没有流水",
+                        message: store.transactionFilter.isActive
+                            ? "换个关键词或放宽筛选条件试试。"
+                            : "记一笔支出、收入或转账，会直接同步到货殖。"
                     )
                     .listRowBackground(Color.clear)
                 }
@@ -167,19 +241,50 @@ struct HuozhiScreen: View {
                         HStack {
                             Text(dayLabel(group.date))
                             Spacer()
-                            Text(summaryText(group))
+                            Text("\(group.transactions.count) 笔")
                                 .zmFont(.caption2, monospacedDigit: true)
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
+
+                Section {
+                    if store.hasMoreTransactions {
+                        Button {
+                            Task { await store.loadMoreTransactions() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if store.isLoadingMoreTransactions {
+                                    ProgressView().controlSize(.small)
+                                }
+                                Text(store.isLoadingMoreTransactions ? "正在加载…" : "加载更多")
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .disabled(store.isLoadingMoreTransactions)
+                    } else {
+                        Text("已显示全部 \(store.transactionCount) 笔")
+                            .zmFont(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
             }
         }
         .navigationTitle(service.name)
+        .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showStatistics = true
+                } label: {
+                    Image(systemName: "chart.bar.xaxis")
+                }
+                .accessibilityLabel("收支统计")
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     startEntry(.expense)
@@ -199,13 +304,22 @@ struct HuozhiScreen: View {
         }
         .task {
             await store.loadCache()
-            await store.refreshIfNeeded()
+            if model.network.isOnline {
+                await store.refreshIfNeeded()
+            }
         }
         .refreshWhenIntegrationReady(center: store.center, serviceID: "huozhi") {
-            Task { await store.refresh() }
+            Task {
+                guard model.network.isOnline else { return }
+                await store.refresh()
+            }
         }
         .onChange(of: model.network.isOnline) { _, online in
             if online { Task { await store.refresh() } }
+        }
+        .onChange(of: store.transactionFilter) { _, filter in
+            // 切换账本会重置筛选，输入框要跟着清空。
+            if keywordText != filter.keyword { keywordText = filter.keyword }
         }
         .sheet(item: $entry) { request in
             HuozhiEntrySheet(
@@ -214,8 +328,49 @@ struct HuozhiScreen: View {
                 presetCreditAccountID: request.creditAccountID
             )
         }
+        .sheet(item: $editingTransaction) { transaction in
+            HuozhiTransactionEditorSheet(store: store, transaction: transaction)
+        }
+        .sheet(isPresented: $showTransactionFilter) {
+            HuozhiTransactionFilterSheet(
+                accounts: store.accounts,
+                expenseOptions: store.expenseOptions,
+                incomeOptions: store.incomeOptions,
+                initial: store.transactionFilter
+            ) { applied in
+                keywordText = applied.keyword
+                Task { await store.applyTransactionFilter(applied) }
+            }
+        }
         .sheet(isPresented: $showCredential) {
             CredentialSheet(definition: definition, service: service)
+        }
+        .sheet(isPresented: $showStatistics) {
+            HuozhiStatisticsSheet(store: store)
+        }
+        .sheet(item: $budgetEditRequest) { request in
+            HuozhiBudgetEditorSheet(store: store, budget: request.budget)
+        }
+        .sheet(isPresented: $showDeletedTransactions) {
+            HuozhiDeletedTransactionsSheet(store: store)
+        }
+        .confirmationDialog(
+            "删除这笔流水？",
+            isPresented: Binding(
+                get: { pendingDeleteTransaction != nil },
+                set: { if !$0 { pendingDeleteTransaction = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                if let target = pendingDeleteTransaction {
+                    Task { actionError = await store.deleteTransaction(id: target.id) }
+                }
+                pendingDeleteTransaction = nil
+            }
+            Button("取消", role: .cancel) { pendingDeleteTransaction = nil }
+        } message: {
+            Text("删除后可在流水回收站恢复。")
         }
         .alert("新建账本", isPresented: $showBookComposer) {
             TextField("账本名称", text: $bookName)
@@ -234,6 +389,116 @@ struct HuozhiScreen: View {
         let state = store.center.state(for: "huozhi")
         if state.isUsable && store.error == nil { return nil }
         return state
+    }
+
+    private var transactionFilterBar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .zmFont(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("搜索描述、商户或备注", text: $keywordText)
+                        .zmFont(.caption)
+                        .textFieldStyle(.plain)
+                        .onSubmit { applyFilter(keyword: keywordText) }
+                    if !keywordText.isEmpty {
+                        Button {
+                            keywordText = ""
+                            applyFilter(keyword: "")
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清除关键词")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.zmCard, in: Capsule())
+
+                Button {
+                    showTransactionFilter = true
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .zmFont(.title3)
+                        .foregroundStyle(store.transactionFilter.isActive ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("筛选流水")
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(HuozhiTransactionTypeOption.allCases) { option in
+                        let selected = store.transactionFilter.type == option.value
+                        Button {
+                            applyFilter(type: option.value)
+                        } label: {
+                            Text(option.title)
+                                .zmFont(.caption)
+                                .foregroundStyle(selected ? Color.white : Color.secondary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(
+                                    selected ? Color.accentColor : Color.secondary.opacity(0.12),
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if store.transactionFilter.isActive {
+                HStack(spacing: 6) {
+                    Text("已筛选 \(store.transactionFilter.activeCount) 项")
+                        .zmFont(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("清除筛选") {
+                        keywordText = ""
+                        Task { await store.applyTransactionFilter(HuozhiTransactionFilter()) }
+                    }
+                    .zmFont(.caption2)
+                }
+            }
+
+            if let summary = store.transactionSummary, store.transactionFilter.type != "transfer" {
+                Divider()
+                HStack(spacing: 14) {
+                    summaryMetric("收入", value: summary.totalIncome ?? 0, tint: .green)
+                    summaryMetric("支出", value: summary.totalExpense ?? 0, tint: .red)
+                    summaryMetric("结余", value: summary.net ?? 0, tint: .primary)
+                }
+            }
+        }
+    }
+
+    private func summaryMetric(_ title: String, value: Double, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .zmFont(.caption2)
+                .foregroundStyle(.secondary)
+            Text(money(value))
+                .zmFont(.caption, weight: .semibold, monospacedDigit: true)
+                .foregroundStyle(tint)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func applyFilter(type: String?) {
+        var next = store.transactionFilter
+        next.type = type
+        if type == "transfer" { next.categoryID = nil }
+        Task { await store.applyTransactionFilter(next) }
+    }
+
+    private func applyFilter(keyword: String) {
+        var next = store.transactionFilter
+        next.keyword = keyword
+        Task { await store.applyTransactionFilter(next) }
     }
 
     private var assetCard: some View {
@@ -325,11 +590,42 @@ struct HuozhiScreen: View {
                             .zmFont(.caption2)
                             .foregroundStyle(.secondary)
                     }
+                    if let merchant = transaction.merchant, !merchant.isEmpty {
+                        Label(merchant, systemImage: "storefront")
+                            .zmFont(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                     if let remark = transaction.remark, !remark.isEmpty {
                         Text(remark)
                             .zmFont(.caption2)
                             .foregroundStyle(.tertiary)
                     }
+                    if let tags = transaction.tags, !tags.isEmpty {
+                        Text(tags.map { "#\($0.name)" }.joined(separator: " "))
+                            .zmFont(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    Button {
+                        editingTransaction = transaction
+                    } label: {
+                        Label("编辑这笔流水", systemImage: "square.and.pencil")
+                            .zmFont(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!store.center.state(for: "huozhi").isUsable)
+                    .padding(.top, 2)
+
+                    Button(role: .destructive) {
+                        pendingDeleteTransaction = transaction
+                    } label: {
+                        Label("删除这笔流水", systemImage: "trash")
+                            .zmFont(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!store.center.state(for: "huozhi").isUsable)
+                    .padding(.top, 2)
                 }
                 .padding(.leading, 32)
                 .transition(.opacity)
@@ -393,13 +689,6 @@ struct HuozhiScreen: View {
         return date.formatted(.dateTime.month().day().weekday(.abbreviated))
     }
 
-    private func summaryText(_ group: HuozhiDayGroup) -> String {
-        var parts: [String] = []
-        if let expense = group.dayExpense, expense != 0 { parts.append("支出 \(money(expense))") }
-        if let income = group.dayIncome, income != 0 { parts.append("收入 \(money(income))") }
-        return parts.joined(separator: " · ")
-    }
-
     private func subtitle(_ transaction: HuozhiTransaction) -> String {
         var parts: [String] = []
         if let account = transaction.accountName, !account.isEmpty { parts.append(account) }
@@ -432,15 +721,7 @@ struct HuozhiScreen: View {
     }
 
     private func typeTitle(_ type: String) -> String {
-        switch type {
-        case "expense": "支出"
-        case "income": "收入"
-        case "transfer": "转账"
-        case "refund": "退款"
-        case "reimburse": "报销"
-        case "adjust": "余额调整"
-        default: type
-        }
+        huozhiTypeTitle(type)
     }
 }
 
@@ -703,13 +984,17 @@ private struct HuozhiEntrySheet: View {
 
         let outcome = await store.submit(
             draft,
-            currency: book.currency ?? store.currency(for: draft.accountID)
+            currency: book.currency ?? store.currency(for: draft.accountID),
+            isOffline: !model.network.isOnline
         )
         isSaving = false
 
         switch outcome {
         case .saved:
             model.toast = "已记账"
+            dismiss()
+        case .queued:
+            model.toast = "已离线保存，联网后自动补记"
             dismiss()
         case .unknown:
             draft.markUnknown()
@@ -735,4 +1020,1071 @@ private struct HuozhiEntrySheet: View {
 
 private func money(_ value: Double) -> String {
     value.formatted(.number.precision(.fractionLength(2)))
+}
+
+private func huozhiTypeTitle(_ type: String) -> String {
+    switch type {
+    case "expense": "支出"
+    case "income": "收入"
+    case "transfer": "转账"
+    case "refund": "退款"
+    case "reimburse": "报销"
+    case "adjust": "余额调整"
+    default: type
+    }
+}
+
+private enum HuozhiTransactionTypeOption: String, CaseIterable, Identifiable {
+    case all
+    case expense
+    case income
+    case transfer
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: "全部"
+        case .expense: "支出"
+        case .income: "收入"
+        case .transfer: "转账"
+        }
+    }
+
+    var value: String? {
+        self == .all ? nil : rawValue
+    }
+}
+
+private enum HuozhiDateRangePreset: String, CaseIterable, Identifiable {
+    case all
+    case thisMonth
+    case lastThreeMonths
+    case thisYear
+    case custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: "全部时间"
+        case .thisMonth: "本月"
+        case .lastThreeMonths: "近三个月"
+        case .thisYear: "今年"
+        case .custom: "自定义"
+        }
+    }
+
+    func range(now: Date = Date()) -> (start: Date, end: Date)? {
+        let calendar = Calendar.current
+        switch self {
+        case .all, .custom:
+            return nil
+        case .thisMonth:
+            guard let start = calendar.date(from: calendar.dateComponents([.year, .month], from: now)) else {
+                return nil
+            }
+            return (start, now)
+        case .lastThreeMonths:
+            guard let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: now)),
+                  let start = calendar.date(byAdding: .month, value: -2, to: monthStart) else {
+                return nil
+            }
+            return (start, now)
+        case .thisYear:
+            guard let start = calendar.date(from: DateComponents(
+                year: calendar.component(.year, from: now),
+                month: 1,
+                day: 1
+            )) else {
+                return nil
+            }
+            return (start, now)
+        }
+    }
+
+    static func infer(start: Date?, end: Date?) -> HuozhiDateRangePreset {
+        guard let start, let end else { return .all }
+        let calendar = Calendar.current
+        for preset in [HuozhiDateRangePreset.thisMonth, .lastThreeMonths, .thisYear] {
+            if let range = preset.range(),
+               calendar.isDate(start, inSameDayAs: range.start),
+               calendar.isDate(end, inSameDayAs: range.end) {
+                return preset
+            }
+        }
+        return .custom
+    }
+}
+
+// MARK: - 编辑单条流水
+
+private struct HuozhiTransactionEditorSheet: View {
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    let store: HuozhiModel
+    let original: HuozhiTransaction
+
+    @State private var amountText: String
+    @State private var entryDate: Date
+    @State private var categoryID: Int
+    @State private var accountID: Int
+    @State private var note: String
+    @State private var remark: String
+    @State private var isSaving = false
+    @State private var message: String?
+
+    init(store: HuozhiModel, transaction: HuozhiTransaction) {
+        self.store = store
+        self.original = transaction
+        _amountText = State(initialValue: String(format: "%.2f", transaction.amount))
+        _entryDate = State(initialValue: HuozhiDate.date(from: transaction.txDate) ?? Date())
+        _categoryID = State(initialValue: transaction.categoryId ?? 0)
+        _accountID = State(initialValue: transaction.accountId ?? 0)
+        _note = State(initialValue: transaction.description ?? "")
+        _remark = State(initialValue: transaction.remark ?? "")
+    }
+
+    private var supportsCategory: Bool {
+        original.type == "expense" || original.type == "income"
+    }
+
+    private var categoryOptions: [HuozhiCategoryOption] {
+        var options = original.type == "income" ? store.incomeOptions : store.expenseOptions
+        if categoryID > 0, !options.contains(where: { $0.id == categoryID }) {
+            options.insert(
+                HuozhiCategoryOption(
+                    id: categoryID,
+                    title: original.categoryName ?? "当前分类",
+                    depth: 0
+                ),
+                at: 0
+            )
+        }
+        return options
+    }
+
+    private var accountOptions: [HuozhiAccount] {
+        store.editableAccounts
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("类型", value: huozhiTypeTitle(original.type))
+                    TextField("金额", text: $amountText)
+                        #if os(iOS)
+                        .keyboardType(.decimalPad)
+                        #endif
+                        .zmFont(.title3, monospacedDigit: true)
+                    DatePicker("日期", selection: $entryDate, displayedComponents: .date)
+                }
+
+                if supportsCategory {
+                    Section {
+                        Picker("分类", selection: $categoryID) {
+                            Text("未分类").tag(0)
+                            ForEach(categoryOptions) { option in
+                                Text(option.title).tag(option.id)
+                            }
+                        }
+                        Picker("账户", selection: $accountID) {
+                            ForEach(accountOptions) { account in
+                                Text(account.name).tag(account.id)
+                            }
+                            if accountID > 0, !accountOptions.contains(where: { $0.id == accountID }) {
+                                Text(original.accountName ?? "当前账户").tag(accountID)
+                            }
+                        }
+                    } header: {
+                        Text("分类与账户")
+                    }
+                } else if original.type == "transfer" {
+                    Section {
+                        LabeledContent("转出账户", value: original.accountName ?? "—")
+                        LabeledContent("转入账户", value: original.toAccountName ?? "—")
+                    } footer: {
+                        Text("转账的账户关系请在网页版调整；这里可以改金额、日期与备注。")
+                    }
+                }
+
+                Section {
+                    TextField("描述", text: $note, axis: .vertical)
+                    TextField("补充说明（可选）", text: $remark, axis: .vertical)
+                } header: {
+                    Text("备注")
+                }
+
+                if let message {
+                    Section {
+                        Text(message)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        HStack {
+                            if isSaving { ProgressView().controlSize(.small) }
+                            Text(isSaving ? "正在保存…" : "保存修改")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(isSaving)
+                }
+            }
+            .navigationTitle("编辑流水")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .disabled(isSaving)
+                }
+            }
+            .interactiveDismissDisabled(isSaving)
+        }
+    }
+
+    private func save() async {
+        let normalized = amountText.replacingOccurrences(of: ",", with: ".")
+        guard let amount = Decimal(string: normalized, locale: Locale(identifier: "en_US_POSIX")),
+              amount > 0 else {
+            message = "金额必须大于 0"
+            return
+        }
+
+        var patch = HuozhiTransactionPatch()
+        let newAmount = NSDecimalNumber(decimal: amount).doubleValue
+        if abs(newAmount - original.amount) > 0.000_001 {
+            patch.amount = newAmount
+        }
+
+        let day = HuozhiDate.dayString(entryDate)
+        if day != original.day {
+            patch.txDate = day
+        }
+
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedNote != (original.description ?? "") {
+            patch.description = trimmedNote
+        }
+
+        let trimmedRemark = remark.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedRemark != (original.remark ?? "") {
+            patch.remark = trimmedRemark
+        }
+
+        if supportsCategory {
+            if categoryID != (original.categoryId ?? 0) {
+                patch.categoryID = categoryID
+            }
+            if accountID > 0, accountID != (original.accountId ?? 0) {
+                patch.accountID = accountID
+            }
+        }
+
+        guard patch.hasChanges else { dismiss(); return }
+
+        isSaving = true
+        message = nil
+        if let error = await store.updateTransaction(id: original.id, patch: patch) {
+            message = error
+            isSaving = false
+        } else {
+            model.toast = "流水已更新"
+            dismiss()
+        }
+    }
+}
+
+// MARK: - 预算编辑
+
+private struct HuozhiBudgetEditorSheet: View {
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    let store: HuozhiModel
+    let budget: HuozhiBudget?
+
+    @State private var periodType: String
+    @State private var categoryID: Int
+    @State private var amountText: String
+    @State private var startDate: Date
+    @State private var endDate: Date
+    @State private var isSaving = false
+    @State private var message: String?
+    @State private var showDeleteConfirm = false
+
+    init(store: HuozhiModel, budget: HuozhiBudget?) {
+        self.store = store
+        self.budget = budget
+
+        let calendar = Calendar.current
+        let now = Date()
+        let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: now)) ?? now
+        let monthEnd = calendar.date(byAdding: DateComponents(month: 1, day: -1), to: monthStart) ?? now
+        let parsedStart = budget?.startDate.flatMap(HuozhiDate.date(from:)) ?? monthStart
+        let parsedEnd = budget?.endDate.flatMap(HuozhiDate.date(from:)) ?? monthEnd
+
+        _periodType = State(initialValue: budget?.periodType ?? "monthly")
+        _categoryID = State(initialValue: budget?.categoryId ?? 0)
+        _amountText = State(initialValue: budget.map { String(format: "%.2f", $0.amount) } ?? "")
+        _startDate = State(initialValue: parsedStart)
+        _endDate = State(initialValue: parsedEnd)
+    }
+
+    private var isEditing: Bool { budget != nil }
+
+    private var categoryOptions: [HuozhiCategoryOption] {
+        store.expenseOptions
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("周期", selection: $periodType) {
+                        Text("每月").tag("monthly")
+                        Text("每年").tag("yearly")
+                        Text("自定义").tag("custom")
+                    }
+                    Picker("分类", selection: $categoryID) {
+                        Text("总预算").tag(0)
+                        ForEach(categoryOptions) { option in
+                            Text(option.title).tag(option.id)
+                        }
+                    }
+                    TextField("金额", text: $amountText)
+                        #if os(iOS)
+                        .keyboardType(.decimalPad)
+                        #endif
+                        .zmFont(.title3, monospacedDigit: true)
+                } header: {
+                    Text("预算范围")
+                } footer: {
+                    Text("总预算统计全部支出；分类预算只统计所选分类。")
+                }
+
+                Section {
+                    DatePicker("开始", selection: $startDate, displayedComponents: .date)
+                    DatePicker("结束", selection: $endDate, displayedComponents: .date)
+                } header: {
+                    Text("时间区间")
+                } footer: {
+                    Text("新建时可按周期自动推导；这里也可以手动调整具体区间。")
+                }
+
+                if let message {
+                    Section {
+                        Text(message)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                if isEditing {
+                    Section {
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            Text("删除预算")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .disabled(isSaving)
+                    }
+                }
+            }
+            .navigationTitle(isEditing ? "编辑预算" : "新建预算")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        if isSaving {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("保存")
+                        }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+            .onChange(of: periodType) { old, new in
+                guard old != new else { return }
+                adjustDates(for: new)
+            }
+            .confirmationDialog("删除这个预算？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                Button("删除", role: .destructive) {
+                    Task { await delete() }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("删除后无法恢复，已用金额与历史流水不受影响。")
+            }
+            .interactiveDismissDisabled(isSaving)
+        }
+    }
+
+    private func adjustDates(for period: String) {
+        let calendar = Calendar.current
+        switch period {
+        case "monthly":
+            let start = calendar.date(from: calendar.dateComponents([.year, .month], from: Date())) ?? Date()
+            startDate = start
+            endDate = calendar.date(byAdding: DateComponents(month: 1, day: -1), to: start) ?? start
+        case "yearly":
+            let start = calendar.date(from: DateComponents(
+                year: calendar.component(.year, from: Date()),
+                month: 1,
+                day: 1
+            )) ?? Date()
+            startDate = start
+            endDate = calendar.date(byAdding: DateComponents(year: 1, day: -1), to: start) ?? start
+        default:
+            break
+        }
+    }
+
+    private func save() async {
+        let normalized = amountText.replacingOccurrences(of: ",", with: ".")
+        guard let amount = Decimal(string: normalized, locale: Locale(identifier: "en_US_POSIX")),
+              amount > 0 else {
+            message = "预算金额必须大于 0"
+            return
+        }
+
+        isSaving = true
+        message = nil
+        let error = await store.saveBudget(
+            existing: budget,
+            periodType: periodType,
+            categoryID: categoryID,
+            amount: NSDecimalNumber(decimal: amount).doubleValue,
+            startDate: startDate,
+            endDate: endDate
+        )
+        isSaving = false
+        if let error {
+            message = error
+        } else {
+            model.toast = isEditing ? "预算已更新" : "预算已创建"
+            dismiss()
+        }
+    }
+
+    private func delete() async {
+        guard let budget else { return }
+        isSaving = true
+        message = nil
+        let error = await store.deleteBudget(id: budget.id)
+        isSaving = false
+        if let error {
+            message = error
+        } else {
+            model.toast = "预算已删除"
+            dismiss()
+        }
+    }
+}
+
+// MARK: - 流水回收站
+
+private struct HuozhiDeletedTransactionsSheet: View {
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    let store: HuozhiModel
+
+    @State private var recoveringID: Int?
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if store.isLoadingDeleted && store.deletedTransactions.isEmpty {
+                    Section {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在加载…")
+                                .zmFont(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let error = store.deletedError {
+                    Section {
+                        Label("回收站加载失败", systemImage: "exclamationmark.triangle")
+                            .zmFont(.caption, weight: .medium)
+                            .foregroundStyle(.orange)
+                        Text(error)
+                            .zmFont(.caption2)
+                            .foregroundStyle(.secondary)
+                        Button("重试") {
+                            Task { await store.loadDeletedTransactions() }
+                        }
+                    }
+                } else if store.deletedTransactions.isEmpty {
+                    Section {
+                        EmptyStateView(
+                            symbol: "trash",
+                            title: "回收站是空的",
+                            message: "删除流水后会先放到这里，可以随时恢复。"
+                        )
+                        .listRowBackground(Color.clear)
+                    }
+                } else {
+                    Section {
+                        ForEach(store.deletedTransactions) { transaction in
+                            deletedRow(transaction)
+                        }
+                    } footer: {
+                        Text("恢复后流水会回到原来的账户与预算统计中。")
+                    }
+                }
+
+                if let message {
+                    Section {
+                        Text(message)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("流水回收站")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .task { await store.loadDeletedTransactions() }
+            .refreshable { await store.loadDeletedTransactions() }
+        }
+    }
+
+    private func deletedRow(_ transaction: HuozhiTransaction) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: typeSymbol(transaction.type))
+                .zmFont(.footnote, weight: .semibold)
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(transaction.description?.isEmpty == false
+                    ? transaction.description!
+                    : (transaction.categoryName ?? huozhiTypeTitle(transaction.type)))
+                    .zmFont(.subheadline)
+                    .lineLimit(1)
+                Text("\(transaction.day) · \(transaction.accountName ?? "—")")
+                    .zmFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(money(transaction.amount))
+                    .zmFont(.subheadline, monospacedDigit: true)
+                Button {
+                    Task { await recover(transaction) }
+                } label: {
+                    if recoveringID == transaction.id {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("恢复")
+                            .zmFont(.caption2)
+                    }
+                }
+                .buttonStyle(.borderless)
+                .disabled(recoveringID != nil)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func recover(_ transaction: HuozhiTransaction) async {
+        recoveringID = transaction.id
+        message = nil
+        if let error = await store.recoverTransaction(id: transaction.id) {
+            message = error
+        } else {
+            model.toast = "流水已恢复"
+        }
+        recoveringID = nil
+    }
+
+    private func typeSymbol(_ type: String) -> String {
+        switch type {
+        case "expense", "reimburse": "arrow.up.right"
+        case "income", "refund": "arrow.down.left"
+        case "transfer": "arrow.left.arrow.right"
+        default: "circle"
+        }
+    }
+}
+
+// MARK: - 收支统计与资产时间线
+
+private enum HuozhiStatisticsRange: String, CaseIterable, Identifiable {
+    case thisMonth
+    case lastThreeMonths
+    case thisYear
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .thisMonth: "本月"
+        case .lastThreeMonths: "近三月"
+        case .thisYear: "今年"
+        }
+    }
+
+    func dates(now: Date = Date()) -> (start: Date, end: Date) {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        switch self {
+        case .thisMonth:
+            let start = calendar.date(from: calendar.dateComponents([.year, .month], from: today)) ?? today
+            return (start, today)
+        case .lastThreeMonths:
+            let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: today)) ?? today
+            let start = calendar.date(byAdding: .month, value: -2, to: monthStart) ?? monthStart
+            return (start, today)
+        case .thisYear:
+            let start = calendar.date(from: DateComponents(
+                year: calendar.component(.year, from: today),
+                month: 1,
+                day: 1
+            )) ?? today
+            return (start, today)
+        }
+    }
+}
+
+private struct HuozhiStatisticsSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let store: HuozhiModel
+
+    @State private var range: HuozhiStatisticsRange = .thisMonth
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("范围", selection: $range) {
+                        ForEach(HuozhiStatisticsRange.allCases) { item in
+                            Text(item.title).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                if store.isLoadingStatistics && store.statistics == nil {
+                    Section {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在统计…")
+                                .zmFont(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let error = store.statisticsError {
+                    Section {
+                        Label("统计加载失败", systemImage: "exclamationmark.triangle")
+                            .zmFont(.caption, weight: .medium)
+                            .foregroundStyle(.orange)
+                        Text(error)
+                            .zmFont(.caption2)
+                            .foregroundStyle(.secondary)
+                        Button("重试") {
+                            Task { await load() }
+                        }
+                        .zmFont(.caption)
+                    }
+                } else if let stats = store.statistics {
+                    summarySection(stats)
+                    trendSection(stats)
+                    categorySection(stats)
+                    assetTimelineSection
+                } else {
+                    Section {
+                        EmptyStateView(
+                            symbol: "chart.bar.xaxis",
+                            title: "还没有统计数据",
+                            message: "记几笔流水后，这里会显示分类占比、每日趋势与资产曲线。"
+                        )
+                        .listRowBackground(Color.clear)
+                    }
+                }
+            }
+            .navigationTitle("收支统计")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .refreshable { await load() }
+            .task(id: range) { await load() }
+        }
+    }
+
+    private func load() async {
+        let dates = range.dates()
+        await store.loadStatistics(startDate: dates.start, endDate: dates.end)
+    }
+
+    private func summarySection(_ stats: HuozhiStatistics) -> some View {
+        Section {
+            let summary = stats.summary
+            HStack(spacing: 14) {
+                statisticMetric("收入", value: summary?.totalIncome ?? 0, tint: .green)
+                statisticMetric("支出", value: summary?.totalExpense ?? 0, tint: .red)
+                statisticMetric("结余", value: summary?.net ?? 0, tint: .primary)
+            }
+            HStack(spacing: 14) {
+                statisticMetric("日均支出", value: summary?.avgDailyExpense ?? 0, tint: .orange)
+                statisticMetric("笔数", value: Double(summary?.transactionCount ?? 0), tint: .secondary, isMoney: false)
+            }
+        } header: {
+            Text("汇总")
+        } footer: {
+            if let range = stats.range, let start = range.start, let end = range.end {
+                Text("\(start) 至 \(end) · 共 \(range.days ?? 0) 天")
+            }
+        }
+    }
+
+    private func statisticMetric(
+        _ title: String,
+        value: Double,
+        tint: Color,
+        isMoney: Bool = true
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .zmFont(.caption2)
+                .foregroundStyle(.secondary)
+            Text(isMoney ? money(value) : "\(Int(value))")
+                .zmFont(.subheadline, weight: .semibold, monospacedDigit: true)
+                .foregroundStyle(tint)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func trendSection(_ stats: HuozhiStatistics) -> some View {
+        let points = (stats.trend ?? []).filter {
+            ($0.expense ?? 0) > 0 || ($0.income ?? 0) > 0
+        }
+        if points.count >= 2 {
+            Section {
+                Chart {
+                    ForEach(points) { point in
+                        BarMark(
+                            x: .value("日期", point.date),
+                            y: .value("支出", point.expense ?? 0)
+                        )
+                        .foregroundStyle(Color.red.opacity(0.55))
+                    }
+                    ForEach(points) { point in
+                        LineMark(
+                            x: .value("日期", point.date),
+                            y: .value("收入", point.income ?? 0)
+                        )
+                        .foregroundStyle(Color.green)
+                    }
+                }
+                .chartXAxis(.hidden)
+                .frame(height: 160)
+                .padding(.vertical, 4)
+
+                HStack(spacing: 16) {
+                    legendDot(color: .red.opacity(0.55), title: "支出")
+                    legendDot(color: .green, title: "收入")
+                }
+                .zmFont(.caption2)
+                .foregroundStyle(.secondary)
+            } header: {
+                Text("收支趋势")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func categorySection(_ stats: HuozhiStatistics) -> some View {
+        let expense = Array((stats.byCategoryExpense ?? []).prefix(8))
+        if !expense.isEmpty {
+            Section {
+                ForEach(expense) { item in
+                    rankRow(item, tint: .red)
+                }
+            } header: {
+                Text("支出分类")
+            }
+        }
+
+        let income = Array((stats.byCategoryIncome ?? []).prefix(5))
+        if !income.isEmpty {
+            Section {
+                ForEach(income) { item in
+                    rankRow(item, tint: .green)
+                }
+            } header: {
+                Text("收入分类")
+            }
+        }
+    }
+
+    private func rankRow(_ item: HuozhiStatistics.CategoryRank, tint: Color) -> some View {
+        let percent = min(max(item.percent ?? 0, 0), 100)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(item.name.isEmpty ? "未分类" : item.name)
+                    .zmFont(.subheadline)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(money(item.amount))
+                    .zmFont(.subheadline, monospacedDigit: true)
+                Text("\(percent.formatted(.number.precision(.fractionLength(0))))%")
+                    .zmFont(.caption2, monospacedDigit: true)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 40, alignment: .trailing)
+            }
+            ProgressView(value: percent / 100)
+                .tint(tint)
+            if let count = item.count {
+                Text("\(count) 笔")
+                    .zmFont(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private var assetTimelineSection: some View {
+        let points = store.assetTimeline
+        if !points.isEmpty {
+            Section {
+                Chart {
+                    ForEach(points) { point in
+                        LineMark(
+                            x: .value("月份", point.month),
+                            y: .value("资产", point.totalAsset ?? 0),
+                            series: .value("类型", "总资产")
+                        )
+                        .foregroundStyle(by: .value("类型", "总资产"))
+                    }
+                    ForEach(points) { point in
+                        LineMark(
+                            x: .value("月份", point.month),
+                            y: .value("资产", point.totalDebt ?? 0),
+                            series: .value("类型", "总负债")
+                        )
+                        .foregroundStyle(by: .value("类型", "总负债"))
+                    }
+                }
+                .frame(height: 160)
+                .padding(.vertical, 4)
+
+                ForEach(points.reversed()) { point in
+                    HStack {
+                        Text(point.month)
+                            .zmFont(.caption, monospacedDigit: true)
+                        Spacer()
+                        Text("净 \(money(point.netAsset ?? 0))")
+                            .zmFont(.caption, monospacedDigit: true)
+                            .foregroundStyle((point.netAsset ?? 0) < 0 ? .red : .secondary)
+                    }
+                }
+            } header: {
+                Text("资产时间线")
+            }
+        }
+    }
+
+    private func legendDot(color: Color, title: String) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+            Text(title)
+        }
+    }
+}
+
+
+private struct HuozhiTransactionFilterSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let accounts: [HuozhiAccount]
+    let expenseOptions: [HuozhiCategoryOption]
+    let incomeOptions: [HuozhiCategoryOption]
+    let onApply: (HuozhiTransactionFilter) -> Void
+
+    @State private var keyword: String
+    @State private var type: String
+    @State private var accountID: Int
+    @State private var categoryID: Int
+    @State private var preset: HuozhiDateRangePreset
+    @State private var customStart: Date
+    @State private var customEnd: Date
+
+    init(
+        accounts: [HuozhiAccount],
+        expenseOptions: [HuozhiCategoryOption],
+        incomeOptions: [HuozhiCategoryOption],
+        initial: HuozhiTransactionFilter,
+        onApply: @escaping (HuozhiTransactionFilter) -> Void
+    ) {
+        self.accounts = accounts
+        self.expenseOptions = expenseOptions
+        self.incomeOptions = incomeOptions
+        self.onApply = onApply
+        _keyword = State(initialValue: initial.keyword)
+        _type = State(initialValue: initial.type ?? "")
+        _accountID = State(initialValue: initial.accountID ?? 0)
+        _categoryID = State(initialValue: initial.categoryID ?? 0)
+        _preset = State(initialValue: HuozhiDateRangePreset.infer(start: initial.startDate, end: initial.endDate))
+        let now = Date()
+        _customStart = State(initialValue: initial.startDate
+            ?? Calendar.current.date(byAdding: .month, value: -1, to: now)
+            ?? now)
+        _customEnd = State(initialValue: initial.endDate ?? now)
+    }
+
+    private var visibleCategories: [HuozhiCategoryOption] {
+        if type == "income" { return incomeOptions }
+        if type == "expense" { return expenseOptions }
+        return expenseOptions + incomeOptions
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("描述、商户、备注或金额", text: $keyword)
+                } header: {
+                    Text("关键词")
+                }
+
+                Section {
+                    Picker("类型", selection: $type) {
+                        ForEach(HuozhiTransactionTypeOption.allCases) { option in
+                            Text(option.title).tag(option.value ?? "")
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("类型")
+                }
+
+                Section {
+                    Picker("账户", selection: $accountID) {
+                        Text("全部账户").tag(0)
+                        ForEach(accounts) { account in
+                            Text(account.name).tag(account.id)
+                        }
+                        if accountID > 0, !accounts.contains(where: { $0.id == accountID }) {
+                            Text("当前账户").tag(accountID)
+                        }
+                    }
+                    Picker("分类", selection: $categoryID) {
+                        Text("全部分类").tag(0)
+                        ForEach(visibleCategories) { option in
+                            Text(option.title).tag(option.id)
+                        }
+                    }
+                    .disabled(type == "transfer")
+                } header: {
+                    Text("账户与分类")
+                } footer: {
+                    if type == "transfer" {
+                        Text("转账没有分类，筛选时只看账户与时间。")
+                    }
+                }
+
+                Section {
+                    Picker("范围", selection: $preset) {
+                        ForEach(HuozhiDateRangePreset.allCases) { preset in
+                            Text(preset.title).tag(preset)
+                        }
+                    }
+                    if preset == .custom {
+                        DatePicker("开始", selection: $customStart, displayedComponents: .date)
+                        DatePicker("结束", selection: $customEnd, displayedComponents: .date)
+                    }
+                } header: {
+                    Text("时间范围")
+                }
+            }
+            .navigationTitle("筛选流水")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("重置") { reset() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("应用") { apply() }
+                }
+            }
+        }
+    }
+
+    private func reset() {
+        keyword = ""
+        type = ""
+        accountID = 0
+        categoryID = 0
+        preset = .all
+    }
+
+    private func apply() {
+        var filter = HuozhiTransactionFilter()
+        filter.keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        filter.type = type.isEmpty ? nil : type
+        filter.accountID = accountID == 0 ? nil : accountID
+        filter.categoryID = (type == "transfer" || categoryID == 0) ? nil : categoryID
+
+        if preset == .custom {
+            let calendar = Calendar.current
+            let start = calendar.startOfDay(for: min(customStart, customEnd))
+            let end = calendar.startOfDay(for: max(customStart, customEnd))
+            filter.startDate = start
+            filter.endDate = end
+        } else if let range = preset.range() {
+            filter.startDate = range.start
+            filter.endDate = range.end
+        }
+
+        onApply(filter)
+        dismiss()
+    }
 }

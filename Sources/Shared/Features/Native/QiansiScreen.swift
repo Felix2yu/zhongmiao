@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 import ZhongmiaoCore
 
@@ -19,6 +20,14 @@ struct QiansiScreen: View {
     @State private var editTarget: QiansiEditTarget?
     /// 要编辑的联系人。
     @State private var personEditor: QiansiPerson?
+    /// 要查看详情的联系人。
+    @State private var detailPerson: QiansiPerson?
+    /// 全局搜索。
+    @State private var showGlobalSearch = false
+    /// 新建提醒。
+    @State private var showReminderSheet = false
+    /// 待确认删除的自定义提醒。
+    @State private var reminderDeleteTarget: QiansiReminderDeleteTarget?
     /// 待确认归档的条目。
     @State private var archiveTarget: QiansiArchiveTarget?
     /// 要滚动过去的议程项 id。
@@ -52,7 +61,8 @@ struct QiansiScreen: View {
                             state: state,
                             error: store.error ?? store.center.lastErrors["qiansi"],
                             onConfigure: { showCredential = true },
-                            onRetry: { Task { await store.refresh() } }
+                            onRetry: { Task { await store.refresh() } },
+                            isOffline: !model.network.isOnline
                         )
                         .listRowInsets(EdgeInsets())
                     }
@@ -77,6 +87,7 @@ struct QiansiScreen: View {
             }
         }
         .navigationTitle(service.name)
+        .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -94,10 +105,24 @@ struct QiansiScreen: View {
                     } label: {
                         Label("新建约会", systemImage: "calendar.badge.plus")
                     }
+                    Button {
+                        showReminderSheet = true
+                    } label: {
+                        Label("新建提醒", systemImage: "bell.badge")
+                    }
                 } label: {
                     Image(systemName: "plus")
                 }
                 .accessibilityLabel("新建")
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showGlobalSearch = true
+                } label: {
+                    Image(systemName: "magnifyingglass.circle")
+                }
+                .accessibilityLabel("全局搜索")
             }
 
             ToolbarItem(placement: .primaryAction) {
@@ -111,17 +136,23 @@ struct QiansiScreen: View {
         }
         .task(id: nativeTarget?.identifier) {
             await store.loadCache()
-            await store.refreshIfNeeded()
+            if model.network.isOnline {
+                await store.refreshIfNeeded()
+            }
             focusTarget()
         }
         .task(id: store.searchText) {
+            guard model.network.isOnline else { return }
             await store.searchPeople()
         }
         .onChange(of: store.center.reminderRevision) {
             Task { await store.rescheduleReminders() }
         }
         .refreshWhenIntegrationReady(center: store.center, serviceID: "qiansi") {
-            Task { await store.refresh() }
+            Task {
+                guard model.network.isOnline else { return }
+                await store.refresh()
+            }
         }
         .onChange(of: model.network.isOnline) { _, online in
             if online { Task { await store.refresh() } }
@@ -136,12 +167,45 @@ struct QiansiScreen: View {
             QiansiEventSheet(store: store)
         }
         .sheet(item: $editTarget) { target in
-            if let original = store.anniversary(id: target.rawID) {
-                QiansiEditAnniversarySheet(store: store, original: original)
+            switch target.kind {
+            case .anniversary:
+                if let original = store.anniversary(id: target.rawID) {
+                    QiansiEditAnniversarySheet(store: store, original: original)
+                }
+            case .event:
+                if let original = store.event(id: target.rawID) {
+                    QiansiEventEditSheet(store: store, original: original)
+                }
             }
         }
         .sheet(item: $personEditor) { person in
             QiansiPersonEditorSheet(store: store, original: person)
+        }
+        .sheet(item: $detailPerson) { person in
+            QiansiPersonDetailSheet(store: store, person: person)
+        }
+        .sheet(isPresented: $showGlobalSearch) {
+            QiansiGlobalSearchSheet(store: store)
+        }
+        .sheet(isPresented: $showReminderSheet) {
+            QiansiReminderSheet(store: store)
+        }
+        .confirmationDialog(
+            reminderDeleteTarget.map { "删除提醒「\($0.title)」？" } ?? "删除提醒",
+            isPresented: Binding(
+                get: { reminderDeleteTarget != nil },
+                set: { if !$0 { reminderDeleteTarget = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                guard let target = reminderDeleteTarget else { return }
+                Task { _ = await store.deleteReminder(id: target.id) }
+                reminderDeleteTarget = nil
+            }
+            Button("取消", role: .cancel) { reminderDeleteTarget = nil }
+        } message: {
+            Text("删除后无法恢复；自动生成的待办不能删除，只能勾掉完成。")
         }
         .confirmationDialog(
             archiveTarget.map { "归档「\($0.title)」？" } ?? "归档",
@@ -201,6 +265,18 @@ struct QiansiScreen: View {
             }
         case .reminder:
             return nil
+        }
+    }
+
+    /// 自定义提醒可以删除；派生提醒（纪念日/承诺/联系节奏）只能勾完成。
+    private func reminderDeleteAction(for item: QiansiAgendaItem) -> (() -> Void)? {
+        guard item.kind == .reminder else { return nil }
+        let raw = item.rawID
+        guard !raw.hasPrefix("anniv:"),
+              !raw.hasPrefix("promise:"),
+              !raw.hasPrefix("contact:") else { return nil }
+        return {
+            reminderDeleteTarget = QiansiReminderDeleteTarget(id: raw, title: item.title)
         }
     }
 
@@ -276,10 +352,14 @@ struct QiansiScreen: View {
                                 guard let reminderID = item.reminderID else { return }
                                 Task { await store.complete(reminderID: reminderID) }
                             },
-                            onEdit: item.kind == .anniversary ? {
-                                editTarget = QiansiEditTarget(rawID: item.rawID)
-                            } : nil,
-                            onArchive: archiveAction(for: item)
+                            onEdit: item.kind == .reminder ? nil : {
+                                editTarget = QiansiEditTarget(
+                                    kind: item.kind == .anniversary ? .anniversary : .event,
+                                    rawID: item.rawID
+                                )
+                            },
+                            onArchive: archiveAction(for: item),
+                            onDelete: reminderDeleteAction(for: item)
                         )
                         .id(item.id)
                     }
@@ -314,6 +394,9 @@ struct QiansiScreen: View {
                         },
                         onEdit: {
                             personEditor = person
+                        },
+                        onDetail: {
+                            detailPerson = person
                         }
                     )
                 }
@@ -341,6 +424,8 @@ private struct QiansiAgendaRow: View {
     let onEdit: (() -> Void)?
     /// 归档。
     let onArchive: (() -> Void)?
+    /// 删除自定义提醒。
+    let onDelete: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -387,7 +472,7 @@ private struct QiansiAgendaRow: View {
                         .controlSize(.small)
                     }
 
-                    if onEdit != nil || onArchive != nil {
+                    if onEdit != nil || onArchive != nil || onDelete != nil {
                         HStack(spacing: 8) {
                             if let onEdit {
                                 Button("编辑", action: onEdit)
@@ -399,6 +484,12 @@ private struct QiansiAgendaRow: View {
                                     .buttonStyle(.bordered)
                                     .controlSize(.small)
                                     .tint(.orange)
+                            }
+                            if let onDelete {
+                                Button("删除", role: .destructive, action: onDelete)
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .tint(.red)
                             }
                         }
                     }
@@ -435,6 +526,7 @@ private struct QiansiPersonRow: View {
     let expanded: Bool
     let onToggle: () -> Void
     let onEdit: () -> Void
+    let onDetail: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -504,6 +596,13 @@ private struct QiansiPersonRow: View {
                             .foregroundStyle(.tertiary)
                             .lineLimit(3)
                     }
+                    Button(action: onDetail) {
+                        Label("查看详情", systemImage: "person.text.rectangle")
+                            .zmFont(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
+
                     Button(action: onEdit) {
                         Label("编辑联系人", systemImage: "square.and.pencil")
                             .zmFont(.caption)
@@ -653,10 +752,15 @@ private struct QiansiAnniversarySheet: View {
     }
 }
 
-/// 要编辑的纪念日。
+/// 要编辑的条目。纪念日与约会共用，靠 kind 区分。
 struct QiansiEditTarget: Identifiable {
+    enum Kind: String {
+        case anniversary
+        case event
+    }
+    let kind: Kind
     let rawID: String
-    var id: String { rawID }
+    var id: String { "\(kind.rawValue):\(rawID)" }
 }
 
 /// 待归档的条目。
@@ -896,6 +1000,125 @@ private struct QiansiEventSheet: View {
     }
 }
 
+/// 编辑已有的约会。
+///
+/// 服务端 PUT 是整行覆盖，客户端会先读原始对象再回写，表单只负责标题/日期/地点/参与人/备注。
+private struct QiansiEventEditSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let store: QiansiModel
+    let original: QiansiEvent
+
+    @State private var title: String
+    @State private var date: Date
+    @State private var location: String
+    @State private var summary: String
+    @State private var selected: Set<String>
+    @State private var isSaving = false
+    @State private var error: String?
+
+    init(store: QiansiModel, original: QiansiEvent) {
+        self.store = store
+        self.original = original
+        _title = State(initialValue: original.title)
+        _date = State(initialValue: QiansiLocalDate.parse(original.eventDate) ?? .now)
+        _location = State(initialValue: original.location ?? "")
+        _summary = State(initialValue: original.summary ?? "")
+        _selected = State(initialValue: Set(original.participants?.map(\.id) ?? []))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("标题（如：和老王喝茶）", text: $title)
+                    DatePicker("日期", selection: $date, displayedComponents: .date)
+                    TextField("地点（可选）", text: $location)
+                    TextField("备注（可选）", text: $summary, axis: .vertical)
+                        .lineLimit(2...4)
+                } header: {
+                    Text("约会")
+                }
+
+                Section {
+                    let people = store.snapshot?.people ?? []
+                    if people.isEmpty {
+                        Text("还没有联系人可选。").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(people) { person in
+                            Button {
+                                if selected.contains(person.id) {
+                                    selected.remove(person.id)
+                                } else {
+                                    selected.insert(person.id)
+                                }
+                            } label: {
+                                HStack {
+                                    Text(person.name)
+                                    Spacer()
+                                    if selected.contains(person.id) {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } header: {
+                    Text("参与人")
+                } footer: {
+                    Text("约会会在设置的全局时刻提前提醒。")
+                }
+
+                if let error {
+                    Section {
+                        Text(error).zmFont(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("编辑约会")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "保存中…" : "保存") {
+                        Task { await save() }
+                    }
+                    .disabled(isSaving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .interactiveDismissDisabled(isSaving)
+        }
+    }
+
+    private func save() async {
+        isSaving = true
+        error = nil
+        let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ok = await store.updateEvent(
+            original,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            date: date,
+            participantIDs: Array(selected),
+            location: location.trimmingCharacters(in: .whitespacesAndNewlines),
+            summary: trimmedSummary
+        )
+        isSaving = false
+        if ok {
+            dismiss()
+        } else {
+            error = store.error ?? "保存失败"
+        }
+    }
+}
+
 // MARK: - 联系人编辑
 
 private struct QiansiPersonEditorSheet: View {
@@ -1046,4 +1269,473 @@ private struct QiansiPersonEditorSheet: View {
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.string(from: date)
     }
+}
+
+// MARK: - 联系人详情
+
+private struct QiansiPersonDetailSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
+
+    let store: QiansiModel
+    let person: QiansiPerson
+
+    var body: some View {
+        NavigationStack {
+            List {
+                profileSection
+
+                if store.isLoadingPersonDetail && store.personDetail == nil {
+                    Section {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在加载详情…")
+                                .zmFont(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let error = store.personDetailError {
+                    if model.network.isOnline {
+                        Section {
+                            Label("详情加载失败", systemImage: "exclamationmark.triangle")
+                                .zmFont(.caption, weight: .medium)
+                                .foregroundStyle(.orange)
+                            Text(error)
+                                .zmFont(.caption2)
+                                .foregroundStyle(.secondary)
+                            Button("重试") {
+                                Task { await store.loadPersonDetail(personID: person.id) }
+                            }
+                            .zmFont(.caption)
+                        }
+                    } else {
+                        Section {
+                            Label("当前离线", systemImage: "wifi.slash")
+                                .zmFont(.caption, weight: .medium)
+                            Text("只显示缓存中的基础资料；互动、字段与时间线需要联网后加载。")
+                                .zmFont(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let detail = store.personDetail {
+                    intimacySection(detail.intimacy)
+                    fieldsSection(detail.fields)
+                    introSection(detail)
+                    timelineSection(detail.timeline)
+                }
+            }
+            .navigationTitle(person.name)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .task {
+                guard model.network.isOnline else { return }
+                await store.loadPersonDetail(personID: person.id)
+            }
+            .refreshable {
+                guard model.network.isOnline else { return }
+                await store.loadPersonDetail(personID: person.id)
+            }
+        }
+    }
+
+    private var profileSection: some View {
+        Section {
+            if let grade = person.grade {
+                LabeledContent("关系", value: qiansiGradeTitle(grade))
+            }
+            if let nickname = person.nickname, !nickname.isEmpty {
+                LabeledContent("昵称", value: nickname)
+            }
+            if let phone = person.phone, !phone.isEmpty {
+                LabeledContent("电话", value: phone)
+            }
+            if let wechat = person.wechat, !wechat.isEmpty {
+                LabeledContent("微信", value: wechat)
+            }
+            if let location = person.location, !location.isEmpty {
+                LabeledContent("所在地", value: location)
+            }
+            if let birthday = person.birthday, !birthday.isEmpty {
+                LabeledContent(
+                    "生日",
+                    value: birthday + (person.birthdayIsLunar == true ? " · 农历" : "")
+                )
+            }
+            if let stats = person.stats {
+                if let last = stats.lastContact, !last.isEmpty {
+                    LabeledContent("上次联系", value: String(last.prefix(10)))
+                }
+                if let meetings = stats.meetingCount {
+                    LabeledContent("见面次数", value: "\(meetings) 次")
+                }
+                if let gap = stats.avgMeetingGapDays, gap > 0 {
+                    LabeledContent("平均间隔", value: "\(gap) 天")
+                }
+            }
+            if let notes = person.notes, !notes.isEmpty {
+                Text(notes)
+                    .zmFont(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("资料")
+        }
+    }
+
+    @ViewBuilder
+    private func intimacySection(_ intimacy: QiansiIntimacy?) -> some View {
+        if let intimacy {
+            Section {
+                HStack(spacing: 14) {
+                    detailMetric("亲密度", value: "\(intimacy.currentScore ?? 0)", tint: .purple)
+                    detailMetric("近 60 天往来", value: "\(intimacy.recentEvents ?? 0)", tint: .orange)
+                    detailMetric("关系等级", value: qiansiGradeTitle(intimacy.grade ?? 0), tint: .blue)
+                }
+                if let last = intimacy.lastInteraction, !last.isEmpty {
+                    LabeledContent("最近互动", value: String(last.prefix(10)))
+                }
+                let trend = intimacy.trend ?? []
+                if trend.count >= 2 {
+                    Chart(trend) { point in
+                        LineMark(
+                            x: .value("日期", point.day),
+                            y: .value("亲密度", point.score)
+                        )
+                        .foregroundStyle(.purple)
+                    }
+                    .frame(height: 150)
+                    .padding(.vertical, 4)
+                }
+            } header: {
+                Text("亲密度")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func fieldsSection(_ fields: [QiansiPersonField]) -> some View {
+        if !fields.isEmpty {
+            Section {
+                ForEach(fields) { field in
+                    LabeledContent(field.label, value: field.value ?? "")
+                }
+            } header: {
+                Text("自定义字段")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func introSection(_ detail: QiansiPersonDetail) -> some View {
+        if let path = detail.introPath, let chain = path.chain, !chain.isEmpty {
+            Section {
+                let names = chain.map(\.name)
+                Text(names.joined(separator: " → "))
+                    .zmFont(.subheadline)
+                if path.reachesSelf == true {
+                    Label("路径可追溯到我", systemImage: "checkmark.circle")
+                        .zmFont(.caption2)
+                        .foregroundStyle(.green)
+                }
+                if path.broken == true {
+                    Label("路径中断：中间有人已不在联系人里", systemImage: "link.badge.plus")
+                        .zmFont(.caption2)
+                        .foregroundStyle(.orange)
+                }
+                if path.cyclic == true {
+                    Label("引荐关系里存在环", systemImage: "exclamationmark.triangle")
+                        .zmFont(.caption2)
+                        .foregroundStyle(.orange)
+                }
+                if let direct = path.directTypes, !direct.isEmpty {
+                    Label("直接关系：\(direct.joined(separator: "、"))", systemImage: "person.line.dotted.person")
+                        .zmFont(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("认识路径")
+            }
+        } else if let error = detail.introPathError {
+            Section {
+                Text(error)
+                    .zmFont(.caption2)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("认识路径")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func timelineSection(_ timeline: [QiansiTimelineItem]) -> some View {
+        Section {
+            if timeline.isEmpty {
+                Text("还没有往来记录")
+                    .zmFont(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(timeline) { item in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: item.symbol)
+                            .zmFont(.caption)
+                            .foregroundStyle(.purple)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .zmFont(.subheadline)
+                                .lineLimit(2)
+                            Text([String(item.date.prefix(10)), item.typeTitle]
+                                .filter { !$0.isEmpty }
+                                .joined(separator: " · "))
+                                .zmFont(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 6)
+                        if let gap = item.gapDays, gap > 0 {
+                            Text("隔 \(gap) 天")
+                                .zmFont(.caption2, monospacedDigit: true)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        } header: {
+            Text("时间线")
+        }
+    }
+
+    private func detailMetric(_ title: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .zmFont(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .zmFont(.subheadline, weight: .semibold, monospacedDigit: true)
+                .foregroundStyle(tint)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private func qiansiGradeTitle(_ grade: Int) -> String {
+    switch grade {
+    case 5: "至交"
+    case 4: "好友"
+    case 3: "常联系"
+    case 2: "认识"
+    case 1: "点头之交"
+    default: "弱联系"
+    }
+}
+
+// MARK: - 全局搜索
+
+private struct QiansiGlobalSearchSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let store: QiansiModel
+
+    @State private var query = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if store.isSearchingGlobal {
+                    Section {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在搜索…")
+                                .zmFont(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let error = store.globalSearchError {
+                    Section {
+                        Text(error)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
+                    }
+                } else if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Section {
+                        EmptyStateView(
+                            symbol: "magnifyingglass",
+                            title: "搜索全部记录",
+                            message: "联系人、约会、备忘、往来金额与纪念日会一起检索。"
+                        )
+                        .listRowBackground(Color.clear)
+                    }
+                } else if store.globalSearchResults.isEmpty {
+                    Section {
+                        EmptyStateView(
+                            symbol: "magnifyingglass",
+                            title: "没有匹配结果",
+                            message: "换个关键词再试一次。"
+                        )
+                        .listRowBackground(Color.clear)
+                    }
+                } else {
+                    Section {
+                        ForEach(store.globalSearchResults) { result in
+                            HStack(spacing: 10) {
+                                Image(systemName: result.symbol)
+                                    .zmFont(.footnote, weight: .semibold)
+                                    .foregroundStyle(.purple)
+                                    .frame(width: 22)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(result.title)
+                                        .zmFont(.subheadline)
+                                        .lineLimit(2)
+                                    Text(resultSubtitle(result))
+                                        .zmFont(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 6)
+                                Text(result.typeTitle)
+                                    .zmFont(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    } header: {
+                        Text("\(store.globalSearchResults.count) 条结果")
+                    }
+                }
+            }
+            .navigationTitle("全局搜索")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .searchable(text: $query, prompt: "搜索联系人、约会、备忘、往来")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .task(id: query) {
+                let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else {
+                    await store.searchGlobal("")
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled else { return }
+                await store.searchGlobal(trimmed)
+            }
+        }
+    }
+
+    private func resultSubtitle(_ result: QiansiSearchResult) -> String {
+        [result.date.map { String($0.prefix(10)) }, result.subtitle]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+}
+
+// MARK: - 新建提醒
+
+private struct QiansiReminderSheet: View {
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    let store: QiansiModel
+
+    @State private var title = ""
+    @State private var dueDate = Date().addingTimeInterval(3600)
+    @State private var personID = ""
+    @State private var isSaving = false
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("提醒内容", text: $title)
+                    DatePicker(
+                        "时间",
+                        selection: $dueDate,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                } header: {
+                    Text("提醒")
+                }
+
+                Section {
+                    Picker("关联联系人", selection: $personID) {
+                        Text("不关联").tag("")
+                        ForEach(store.people) { person in
+                            Text(person.name).tag(person.id)
+                        }
+                    }
+                } footer: {
+                    Text("关联联系人后，提醒会显示在往来与时间线里。")
+                }
+
+                if let message {
+                    Section {
+                        Text(message)
+                            .zmFont(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .navigationTitle("新建提醒")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        if isSaving {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("保存")
+                        }
+                    }
+                    .disabled(isSaving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .interactiveDismissDisabled(isSaving)
+        }
+    }
+
+    private func save() async {
+        isSaving = true
+        message = nil
+        let ok = await store.createReminder(
+            title: title,
+            dueAt: dueDate,
+            personID: personID.isEmpty ? nil : personID
+        )
+        isSaving = false
+        if ok {
+            model.toast = "提醒已创建"
+            dismiss()
+        } else {
+            message = store.error ?? "保存失败，请稍后再试"
+        }
+    }
+}
+
+/// 待删除的自定义提醒。
+private struct QiansiReminderDeleteTarget: Identifiable {
+    let id: String
+    let title: String
 }

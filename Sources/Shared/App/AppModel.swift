@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import UserNotifications
 import WebKit
+import WidgetKit
 import ZhongmiaoCore
 #if os(iOS)
 import UIKit
@@ -40,6 +41,8 @@ final class AppModel {
     private(set) var pushToken: String?
     private(set) var pushError: String?
     private(set) var log: [String] = []
+    /// 进入网页版的次数与停留时长，只在本机聚合，用于判断哪些服务仍依赖网页兜底。
+    private(set) var webVisits: [WebVisitSummary] = WebVisitStore.load()
     /// 独立订阅的 ntfy 主题（不属于任何应用），按需轮询进收件箱。
     private(set) var ntfyTopics: [String]
     /// 缓存中尚未散场的演出，供设置页展示与提醒排程使用。
@@ -123,6 +126,11 @@ final class AppModel {
             pendingRoute = Route(serviceID: serviceID, target: target)
         }
         #endif
+
+        integrations.baseURLProvider = { [weak self] serviceID in
+            guard let self, let service = ServiceCatalog.service(id: serviceID) else { return nil }
+            return self.url(for: service)
+        }
     }
 
     // 旧调用点仍按属性读取；实际值来自 Keychain。
@@ -186,6 +194,10 @@ final class AppModel {
         }
         scheduleBackgroundRefresh()
         syncNow(reason: "启动")
+        refreshWidgetSnapshot()
+        if network.isOnline {
+            await integrations.flushOfflineDrafts()
+        }
         #if DEBUG
         if IntegrationDebugSeed.previewServiceID == nil {
             await refreshShows()
@@ -571,12 +583,14 @@ final class AppModel {
                 pendingSyncReason = nil
             }
             isSyncing = false
+            refreshWidgetSnapshot()
         }
     }
 
     /// 重连：先把积压投递掉，再全量补拉一次。
     func handleReconnect() {
         appendLog("网络已恢复，开始补发")
+        Task { await integrations.flushOfflineDrafts() }
         syncNow(reason: "重连")
     }
 
@@ -899,6 +913,35 @@ final class AppModel {
         log.removeAll()
     }
 
+    /// 离开网页版时记一笔：服务、来源与停留时长。
+    func recordWebVisit(service: ServiceDefinition, source: String, seconds: Double) {
+        var list = webVisits
+        let elapsed = max(0, seconds)
+        if let index = list.firstIndex(where: { $0.serviceID == service.id }) {
+            list[index].serviceName = service.name
+            list[index].visits += 1
+            list[index].totalSeconds += elapsed
+            list[index].lastVisitedAt = .now
+            list[index].lastSource = source
+        } else {
+            list.append(WebVisitSummary(
+                serviceID: service.id,
+                serviceName: service.name,
+                visits: 1,
+                totalSeconds: elapsed,
+                lastVisitedAt: .now,
+                lastSource: source
+            ))
+        }
+        webVisits = list.sorted { $0.lastVisitedAt > $1.lastVisitedAt }
+        WebVisitStore.save(webVisits)
+    }
+
+    func clearWebVisits() {
+        webVisits = []
+        WebVisitStore.save([])
+    }
+
     private static func describe(_ error: any Error) -> String {
         if let failure = error as? FeedClients.HTTPFailure {
             return failure.description
@@ -920,6 +963,170 @@ final class AppModel {
         case .denied: "已拒绝"
         case .notDetermined: "未申请"
         @unknown default: "未知"
+        }
+    }
+}
+
+// MARK: - 网页跳转统计
+
+/// 单个服务的网页版使用汇总。只在本机聚合，不上传。
+struct WebVisitSummary: Codable, Hashable, Identifiable {
+    var serviceID: String
+    var serviceName: String
+    var visits: Int
+    var totalSeconds: Double
+    var lastVisitedAt: Date
+    /// 最后一次进入网页版的入口，例如「原生页兜底」「页面菜单」。
+    var lastSource: String
+
+    var id: String { serviceID }
+
+    var durationText: String {
+        if totalSeconds < 60 { return "不到 1 分钟" }
+        let minutes = Int(totalSeconds / 60)
+        if minutes < 60 { return "\(minutes) 分钟" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        return rest == 0 ? "\(hours) 小时" : "\(hours) 小时 \(rest) 分钟"
+    }
+}
+
+enum WebVisitStore {
+
+    private static let key = "zm.webVisits.v1"
+
+    static func load() -> [WebVisitSummary] {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([WebVisitSummary].self, from: data)) ?? []
+    }
+
+    static func save(_ visits: [WebVisitSummary]) {
+        guard let data = try? JSONEncoder().encode(visits) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+}
+
+// MARK: - 小组件快照
+
+extension AppModel {
+
+    /// 从最近一次原生快照生成小组件数据并刷新时间线。
+    /// 不额外发网络请求：原生页刷新后的缓存已经是当前最可信的一份。
+    func refreshWidgetSnapshot() {
+        Task {
+            let snapshot = await makeWidgetSnapshot()
+            WidgetSnapshotStore.save(snapshot)
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    private func makeWidgetSnapshot() async -> WidgetSnapshot {
+        var tasks: [WidgetSnapshot.TaskItem] = []
+        if let cached = await integrations.cache.load(ShenshiSnapshot.self, serviceID: "shenshi") {
+            let overdue = cached.payload.overdue
+            let today = cached.payload.today
+            let overdueIDs = Set(overdue.map(\.id))
+            var seen = Set<Int64>()
+            for task in overdue + today where !seen.contains(task.id) {
+                seen.insert(task.id)
+                tasks.append(WidgetSnapshot.TaskItem(
+                    id: String(task.id),
+                    title: task.title,
+                    dueLabel: widgetDueLabel(task.dueDate),
+                    isOverdue: overdueIDs.contains(task.id),
+                    priority: task.priority ?? 0
+                ))
+            }
+            tasks = Array(
+                tasks.sorted { lhs, rhs in
+                    if lhs.isOverdue != rhs.isOverdue { return lhs.isOverdue }
+                    return lhs.priority > rhs.priority
+                }
+                .prefix(6)
+            )
+        }
+
+        var plants: [WidgetSnapshot.PlantItem] = []
+        if let cached = await integrations.cache.load(QingyeSnapshot.self, serviceID: "qingye") {
+            plants = cached.payload.tasks
+                .filter(\.active)
+                .sorted { $0.nextDue < $1.nextDue }
+                .prefix(6)
+                .map { task in
+                    WidgetSnapshot.PlantItem(
+                        id: String(task.id),
+                        plantName: task.plant?.name ?? "植物",
+                        action: widgetCareAction(task.type),
+                        dueLabel: widgetDueLabel(task.nextDue),
+                        isOverdue: task.nextDue < Calendar.current.startOfDay(for: Date())
+                    )
+                }
+        }
+
+        var downloads: WidgetSnapshot.DownloadInfo?
+        if let cached = await integrations.cache.load(QbhiveSnapshot.self, serviceID: "qbhive") {
+            let stats = cached.payload.stats
+            downloads = WidgetSnapshot.DownloadInfo(
+                activeCount: stats?.activeCount ?? 0,
+                totalCount: cached.payload.torrents.count,
+                downloadSpeed: stats?.dlSpeed ?? 0,
+                uploadSpeed: stats?.upSpeed ?? 0
+            )
+        }
+
+        var streak = 0
+        var writtenToday = false
+        if let cached = await integrations.cache.load(DiarumSnapshot.self, serviceID: "diarum") {
+            streak = cached.payload.stats?.streak ?? 0
+            writtenToday = cached.payload.today?.exists == true
+        }
+
+        return WidgetSnapshot(
+            tasks: tasks,
+            plants: plants,
+            downloads: downloads,
+            diaryStreak: streak,
+            diaryWrittenToday: writtenToday
+        )
+    }
+
+    private func widgetDueLabel(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: String(raw.prefix(10))) else {
+            return String(raw.prefix(10))
+        }
+        return widgetDueLabel(date)
+    }
+
+    private func widgetDueLabel(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: Date())
+        let target = calendar.startOfDay(for: date)
+        let days = calendar.dateComponents([.day], from: start, to: target).day ?? 0
+        switch days {
+        case ..<0: return "逾期 \(-days) 天"
+        case 0: return "今天"
+        case 1: return "明天"
+        case 2...7: return "\(days) 天后"
+        default:
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "zh_CN")
+            formatter.dateFormat = "M 月 d 日"
+            return formatter.string(from: date)
+        }
+    }
+
+    private func widgetCareAction(_ type: String) -> String {
+        switch type {
+        case "water": "浇水"
+        case "fertilize": "施肥"
+        case "mist": "喷雾"
+        case "repot": "换盆"
+        case "prune": "修剪"
+        default: type
         }
     }
 }

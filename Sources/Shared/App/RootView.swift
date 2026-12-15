@@ -129,7 +129,7 @@ struct RootView: View {
             case .native:
                 NativeServiceScreen(service: service, target: route.target)
             case .web, .unconfigured:
-                ServiceScreen(service: service, initialURL: url)
+                ServiceScreen(service: service, initialURL: url, source: "通知或深链")
             }
         } else {
             ContentUnavailableView(

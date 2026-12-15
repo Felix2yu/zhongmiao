@@ -61,7 +61,7 @@ final class ShowIslandController {
 
         // 每次都向系统问一遍，而不是信任内存里的引用：
         // 快捷指令拉起的是新进程，内存里什么都没有，但岛可能正挂在屏幕上。
-        let running = await Activity<ShowActivityAttributes>.activities
+        let running = Activity<ShowActivityAttributes>.activities
             .first { $0.activityState == .active }
 
         if let running {
@@ -100,7 +100,7 @@ final class ShowIslandController {
 
     /// 立刻收起全部演出岛（总开关关闭时）。
     func endAll() async {
-        for activity in await Activity<ShowActivityAttributes>.activities {
+        for activity in Activity<ShowActivityAttributes>.activities {
             await ActivityHandle(value: activity).value.end(nil, dismissalPolicy: .immediate)
         }
     }

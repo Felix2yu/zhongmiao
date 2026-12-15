@@ -30,6 +30,31 @@ struct DiarumStats: Codable, Hashable, Sendable {
     var streak: Int?
 }
 
+/// `GET /diaries/exists` 返回的某一天：只用来画月历，不含正文。
+struct DiarumMonthEntry: Codable, Hashable, Sendable, Identifiable {
+    var date: String
+    var mood: Int?
+    var weather: String?
+    var city: String?
+    var tempMin: Int?
+    var tempMax: Int?
+    var hasContent: Bool?
+
+    var id: String { date }
+
+    enum CodingKeys: String, CodingKey {
+        case date, mood, weather, city
+        case tempMin = "temp_min"
+        case tempMax = "temp_max"
+        case hasContent = "has_content"
+    }
+}
+
+struct DiarumExistsResponse: Codable, Sendable {
+    var dates: [String]?
+    var entries: [DiarumMonthEntry]?
+}
+
 struct DiarumRecentResponse: Codable, Sendable {
     var diaries: [DiarumDiary]
 }
@@ -48,6 +73,12 @@ struct DiarumSearchHit: Codable, Hashable, Sendable, Identifiable {
 struct DiarumSearchResponse: Codable, Sendable {
     var results: [DiarumSearchHit]
     var total: Int?
+}
+
+struct DiarumOnThisDayResponse: Codable, Sendable {
+    var date: String?
+    var total: Int?
+    var diaries: [DiarumDiary]?
 }
 
 struct DiarumSnapshot: Codable, Sendable {

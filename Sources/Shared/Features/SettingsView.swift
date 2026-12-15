@@ -5,6 +5,11 @@ struct SettingsView: View {
 
     @Environment(AppModel.self) private var model
     @State private var showClearDataConfirm = false
+    #if os(iOS)
+    @State private var linksAuthorization: LinksFileStore.Authorization = .none
+    @State private var showLinksPicker = false
+    @State private var linksPickError: String?
+    #endif
     #if os(macOS)
     /// macOS 上这些二级页用整行按钮跳转，目的地集中注册一次。
     @State private var route: SettingsRoute?
@@ -501,6 +506,67 @@ struct SettingsView: View {
             }
 
             Section {
+                LabeledContent("授权状态") {
+                    switch linksAuthorization {
+                    case .none:
+                        Text("未授权").foregroundStyle(.secondary)
+                    case .granted(let path):
+                        Text(Self.shortPath(path))
+                            .lineLimit(1)
+                            .foregroundStyle(.secondary)
+                    case .stale:
+                        Text("授权已失效").foregroundStyle(.orange)
+                    }
+                }
+
+                Button {
+                    showLinksPicker = true
+                } label: {
+                    Label("选择 iCloud Drive 文件夹…", systemImage: "folder")
+                }
+
+                if let linksPickError {
+                    footnote(linksPickError)
+                        .foregroundStyle(.orange)
+                }
+
+                if case .stale = linksAuthorization {
+                    footnote("书签已失效（文件夹被移动或删除），请重新选择。")
+                        .foregroundStyle(.orange)
+                }
+
+                if case .granted = linksAuthorization {
+                    Button(role: .destructive) {
+                        LinksFileStore.clearAuthorization()
+                        linksAuthorization = .none
+                    } label: {
+                        Label("清除授权", systemImage: "trash")
+                    }
+                }
+            } header: {
+                Text("留影分享")
+            } footer: {
+                footnote("系统分享面板里的「众妙」会把视频链接清洗后追加到所选位置的 links.txt，Mac 上的留影轮询这个文件自动下载。请选与快捷指令相同的位置：文件 → iCloud Drive → 快捷指令 → Bili（选文件夹即可，扩展会自动写它下面的 links.txt）。选别的位置留影发现不了，链接会石沉大海。")
+            }
+            .fileImporter(
+                isPresented: $showLinksPicker,
+                allowedContentTypes: [.folder, .plainText],
+                allowsMultipleSelection: false
+            ) { result in
+                guard case .success(let urls) = result, let url = urls.first else { return }
+                do {
+                    try LinksFileStore.saveAuthorization(picking: url)
+                    linksAuthorization = LinksFileStore.authorization()
+                } catch {
+                    linksAuthorization = LinksFileStore.authorization()
+                    linksPickError = error.localizedDescription
+                }
+            }
+            .onAppear {
+                linksAuthorization = LinksFileStore.authorization()
+            }
+
+            Section {
                 Toggle("启用演出提醒", isOn: $model.settings.showsEnabled)
 
                 if model.settings.showsEnabled {
@@ -647,6 +713,11 @@ struct SettingsView: View {
                 Text("关于")
             }
         }
+    }
+
+    /// 授权路径只展示末三级，整条沙盒路径又长又没信息量。
+    private static func shortPath(_ path: String) -> String {
+        path.split(separator: "/").suffix(3).joined(separator: "/")
     }
     #endif
 

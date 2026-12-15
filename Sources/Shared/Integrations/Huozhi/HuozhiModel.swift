@@ -14,6 +14,7 @@ final class HuozhiModel {
 
     enum SubmitOutcome: Equatable {
         case saved(HuozhiTransaction)
+        case queued
         case unknown
         case failed(String)
     }
@@ -28,6 +29,31 @@ final class HuozhiModel {
     private(set) var isLoading = false
     private(set) var isSubmitting = false
     private(set) var error: String?
+
+    // 流水列表独立于快照分页：快照只存首页，翻页与筛选都走这里。
+    private(set) var transactionGroups: [HuozhiDayGroup] = []
+    private(set) var transactionTotal = 0
+    private(set) var transactionSummary: HuozhiPeriodSummary?
+    private(set) var transactionFilter = HuozhiTransactionFilter()
+    private(set) var transactionError: String?
+    private(set) var isLoadingTransactions = false
+    private(set) var isLoadingMoreTransactions = false
+    private var transactionPage = 1
+    /// 每次重置列表都递增；旧请求回来时据此丢弃，避免筛选切换时被过期结果覆盖。
+    private var transactionGeneration = 0
+
+    // 统计与资产曲线独立于快照，按需加载。
+    private(set) var statistics: HuozhiStatistics?
+    private(set) var assetTimeline: [HuozhiAssetTimelinePoint] = []
+    private(set) var isLoadingStatistics = false
+    private(set) var statisticsError: String?
+
+    // 流水回收站。
+    private(set) var deletedTransactions: [HuozhiTransaction] = []
+    private(set) var isLoadingDeleted = false
+    private(set) var deletedError: String?
+
+    private let transactionPageSize = 30
 
     init(service: ServiceDefinition, baseURL: URL, center: IntegrationCenter) {
         self.service = service
@@ -47,6 +73,11 @@ final class HuozhiModel {
             snapshot = cached.payload
             selectedBookID = cached.payload.selectedBookID
             lastUpdated = cached.fetchedAt
+            let page = cached.payload.transactions
+            transactionGroups = page.grouped
+            transactionTotal = page.total ?? page.transactionCount
+            transactionSummary = page.summary
+            transactionPage = 1
         }
     }
 
@@ -77,7 +108,7 @@ final class HuozhiModel {
                 async let accountsTask = client.accounts(bookID: book.id)
                 async let categoriesTask = client.categories(bookID: book.id)
                 async let assetsTask = client.assets(bookID: book.id)
-                async let transactionsTask = client.transactions(bookID: book.id, pageSize: 20)
+                async let transactionsTask = client.transactions(bookID: book.id, pageSize: transactionPageSize)
                 async let budgetsTask = client.budgets(bookID: book.id)
 
                 let accountsValue = try await accountsTask
@@ -105,6 +136,17 @@ final class HuozhiModel {
             lastUpdated = .now
             center.markValid(serviceID: "huozhi")
             await center.cache.save(value, serviceID: "huozhi")
+
+            if transactionFilter.isActive {
+                // 快照永远是"全部流水"首页；筛选态下拉刷新也要按当前条件重取。
+                await reloadTransactions()
+            } else {
+                transactionGeneration += 1
+                transactionGroups = value.transactions.grouped
+                transactionTotal = value.transactions.total ?? value.transactions.transactionCount
+                transactionSummary = value.transactions.summary
+                transactionPage = 1
+            }
         } catch {
             self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
             center.reportError(error, for: "huozhi")
@@ -113,7 +155,10 @@ final class HuozhiModel {
     }
 
     func selectBook(_ id: Int) {
+        guard id != selectedBookID else { return }
         selectedBookID = id
+        // 账户与分类属于旧账本，切换后旧筛选会全部失效。
+        transactionFilter = HuozhiTransactionFilter()
         Task { await refresh() }
     }
 
@@ -137,7 +182,7 @@ final class HuozhiModel {
 
     // MARK: - 写入
 
-    func submit(_ draft: HuozhiDraft, currency: String?) async -> SubmitOutcome {
+    func submit(_ draft: HuozhiDraft, currency: String?, isOffline: Bool = false) async -> SubmitOutcome {
         let validated: HuozhiDraft
         do {
             validated = try draft.validated()
@@ -148,6 +193,28 @@ final class HuozhiModel {
         guard !isSubmitting else { return .failed("正在提交，请稍候") }
         isSubmitting = true
         defer { isSubmitting = false }
+
+        // 确认离线时先落本地，绝不发请求：这样不存在“服务端可能已写入”的歧义。
+        if isOffline {
+            let amountText = NSDecimalNumber(decimal: validated.amount).stringValue
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "huozhi",
+                kind: .huozhiTransaction,
+                title: "\(validated.kind.title) \(amountText)",
+                payload: [
+                    "kind": validated.kind.rawValue,
+                    "amount": amountText,
+                    "book_id": String(validated.bookID),
+                    "account_id": String(validated.accountID),
+                    "to_account_id": validated.toAccountID.map(String.init) ?? "",
+                    "category_id": String(validated.categoryID),
+                    "date": validated.date,
+                    "note": validated.note,
+                    "currency": currency ?? ""
+                ]
+            ))
+            return .queued
+        }
 
         do {
             let created = try await withAuth { jwt in
@@ -206,6 +273,267 @@ final class HuozhiModel {
         }
     }
 
+    // MARK: - 流水列表（分页与筛选）
+
+    var transactionCount: Int {
+        transactionGroups.reduce(0) { $0 + $1.transactions.count }
+    }
+
+    var hasMoreTransactions: Bool {
+        transactionTotal > 0 && transactionCount < transactionTotal
+    }
+
+    /// 编辑时用完整账户列表，避免隐藏/归档账户不在候选里导致选择器失配。
+    var editableAccounts: [HuozhiAccount] {
+        snapshot?.accounts ?? []
+    }
+
+    func applyTransactionFilter(_ filter: HuozhiTransactionFilter) async {
+        transactionFilter = filter
+        await reloadTransactions()
+    }
+
+    func reloadTransactions() async {
+        guard let bookID = selectedBookID ?? snapshot?.selectedBookID, bookID > 0 else { return }
+        guard center.credential(for: "huozhi")?.jwt?.isEmpty == false else { return }
+
+        transactionGeneration += 1
+        let generation = transactionGeneration
+        isLoadingTransactions = true
+        transactionError = nil
+        defer { isLoadingTransactions = false }
+
+        do {
+            let page = try await withAuth { jwt in
+                try await client(jwt: jwt).transactions(
+                    bookID: bookID,
+                    pageSize: transactionPageSize,
+                    page: 1,
+                    filter: transactionFilter
+                )
+            }
+            guard generation == transactionGeneration else { return }
+            transactionGroups = page.grouped
+            transactionTotal = page.total ?? page.transactionCount
+            transactionSummary = page.summary
+            transactionPage = 1
+        } catch {
+            guard generation == transactionGeneration else { return }
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            transactionError = message
+            center.reportError(error, for: "huozhi")
+        }
+    }
+
+    func loadMoreTransactions() async {
+        guard hasMoreTransactions, !isLoadingTransactions, !isLoadingMoreTransactions else { return }
+        guard let bookID = selectedBookID ?? snapshot?.selectedBookID, bookID > 0 else { return }
+
+        let generation = transactionGeneration
+        isLoadingMoreTransactions = true
+        defer { isLoadingMoreTransactions = false }
+
+        let nextPage = transactionPage + 1
+        do {
+            let page = try await withAuth { jwt in
+                try await client(jwt: jwt).transactions(
+                    bookID: bookID,
+                    pageSize: transactionPageSize,
+                    page: nextPage,
+                    filter: transactionFilter
+                )
+            }
+            guard generation == transactionGeneration else { return }
+            merge(page.grouped)
+            transactionPage = nextPage
+            if let total = page.total {
+                transactionTotal = total
+            }
+        } catch {
+            guard generation == transactionGeneration else { return }
+            transactionError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    /// 页与页之间可能落在同一天；按日期合并并去掉重复 id。
+    private func merge(_ incoming: [HuozhiDayGroup]) {
+        var indexByDate: [String: Int] = [:]
+        for (index, group) in transactionGroups.enumerated() {
+            indexByDate[group.date] = index
+        }
+        for group in incoming {
+            if let index = indexByDate[group.date] {
+                let existing = Set(transactionGroups[index].transactions.map(\.id))
+                let additions = group.transactions.filter { !existing.contains($0.id) }
+                transactionGroups[index].transactions.append(contentsOf: additions)
+            } else {
+                transactionGroups.append(group)
+                indexByDate[group.date] = transactionGroups.count - 1
+            }
+        }
+        transactionGroups.sort { $0.date > $1.date }
+    }
+
+    /// 保存单条流水的局部修改。返回错误文案；nil 表示成功。
+    func updateTransaction(id: Int, patch: HuozhiTransactionPatch) async -> String? {
+        guard patch.hasChanges else { return nil }
+        do {
+            _ = try await withAuth { jwt in
+                try await client(jwt: jwt).updateTransaction(id: id, patch: patch)
+            }
+            await refresh()
+            return nil
+        } catch {
+            let apiError = error as? IntegrationAPIError ?? .transport(error.localizedDescription)
+            if apiError.needsReauthorization {
+                center.reportError(apiError, for: "huozhi")
+            }
+            return apiError.userMessage
+        }
+    }
+
+    /// 加载收支统计与资产时间线。
+    func loadStatistics(startDate: Date, endDate: Date, months: Int = 6) async {
+        guard let bookID = selectedBookID ?? snapshot?.selectedBookID, bookID > 0 else { return }
+        guard center.credential(for: "huozhi")?.jwt?.isEmpty == false else { return }
+
+        isLoadingStatistics = true
+        statisticsError = nil
+        defer { isLoadingStatistics = false }
+
+        do {
+            async let statsTask = withAuth { jwt in
+                try await client(jwt: jwt).statistics(
+                    bookID: bookID,
+                    startDate: startDate,
+                    endDate: endDate
+                )
+            }
+            async let timelineTask = withAuth { jwt in
+                try await client(jwt: jwt).assetTimeline(months: months)
+            }
+            let stats = try await statsTask
+            let timeline = try await timelineTask
+            statistics = stats
+            assetTimeline = timeline
+        } catch {
+            statisticsError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "huozhi")
+        }
+    }
+
+    /// 保存预算。`existing` 为空表示新建，否则按补丁更新。返回错误文案；nil 表示成功。
+    func saveBudget(
+        existing: HuozhiBudget?,
+        periodType: String,
+        categoryID: Int,
+        amount: Double,
+        startDate: Date,
+        endDate: Date
+    ) async -> String? {
+        guard amount > 0 else { return "预算金额必须大于 0" }
+        let start = HuozhiDate.dayString(startDate)
+        let end = HuozhiDate.dayString(endDate)
+        guard start <= end else { return "结束日期不能早于开始日期" }
+
+        do {
+            _ = try await withAuth { jwt -> HuozhiBudget in
+                let client = client(jwt: jwt)
+                if let existing {
+                    var patch = HuozhiBudgetPatch()
+                    if periodType != (existing.periodType ?? "monthly") { patch.periodType = periodType }
+                    if categoryID != (existing.categoryId ?? 0) { patch.categoryID = categoryID }
+                    if abs(amount - existing.amount) > 0.000_001 { patch.amount = amount }
+                    if start.prefix(10) != (existing.startDate ?? "").prefix(10) {
+                        patch.startDate = start
+                    }
+                    if end.prefix(10) != (existing.endDate ?? "").prefix(10) {
+                        patch.endDate = end
+                    }
+                    guard patch.hasChanges else { return existing }
+                    return try await client.updateBudget(id: existing.id, patch: patch)
+                }
+
+                guard let bookID = selectedBookID ?? snapshot?.selectedBookID, bookID > 0 else {
+                    throw IntegrationAPIError.server(code: -1, message: "还没有可用账本")
+                }
+                return try await client.createBudget(HuozhiBudgetCreate(
+                    bookID: bookID,
+                    periodType: periodType,
+                    categoryID: categoryID,
+                    amount: amount,
+                    startDate: start,
+                    endDate: end
+                ))
+            }
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "huozhi")
+            return message
+        }
+    }
+
+    func deleteBudget(id: Int) async -> String? {
+        do {
+            try await withAuth { jwt in
+                try await client(jwt: jwt).deleteBudget(id: id)
+            }
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "huozhi")
+            return message
+        }
+    }
+
+    func deleteTransaction(id: Int) async -> String? {
+        do {
+            try await withAuth { jwt in
+                try await client(jwt: jwt).deleteTransaction(id: id)
+            }
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "huozhi")
+            return message
+        }
+    }
+
+    /// 从回收站恢复一条流水。
+    func recoverTransaction(id: Int) async -> String? {
+        do {
+            try await withAuth { jwt in
+                try await client(jwt: jwt).recoverTransaction(id: id)
+            }
+            deletedTransactions.removeAll { $0.id == id }
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "huozhi")
+            return message
+        }
+    }
+
+    func loadDeletedTransactions() async {
+        guard !isLoadingDeleted else { return }
+        isLoadingDeleted = true
+        deletedError = nil
+        defer { isLoadingDeleted = false }
+        do {
+            deletedTransactions = try await withAuth { jwt in
+                try await client(jwt: jwt).deletedTransactions()
+            }
+        } catch {
+            deletedError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "huozhi")
+        }
+    }
+
     private func withAuth<T>(_ operation: (String) async throws -> T) async throws -> T {
         guard let jwt = center.credential(for: "huozhi")?.jwt, !jwt.isEmpty else {
             throw IntegrationAPIError.unauthorized
@@ -259,7 +587,7 @@ final class HuozhiModel {
     }
 
     var recentGroups: [HuozhiDayGroup] {
-        snapshot?.transactions.grouped ?? []
+        transactionGroups
     }
 
     var creditCards: [HuozhiCreditCard] {

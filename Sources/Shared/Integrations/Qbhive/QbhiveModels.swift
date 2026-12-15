@@ -31,15 +31,40 @@ struct QbhiveTorrent: Codable, Hashable, Sendable, Identifiable {
     var ratio: Double?
     var numSeeds: Int?
     var numLeechs: Int?
+    var savePath: String?
+    var contentPath: String?
+    var lastActivity: Int64?
+    var tracker: String?
 
     var id: String { hash }
 
     enum CodingKeys: String, CodingKey {
-        case hash, name, state, progress, size, downloaded, uploaded, upspeed, dlspeed, category, tags, ratio
+        case hash, name, state, progress, size, downloaded, uploaded, upspeed, dlspeed, category, tags, ratio, tracker
         case addedOn = "added_on"
         case completionOn = "completion_on"
         case numSeeds = "num_seeds"
         case numLeechs = "num_leechs"
+        case savePath = "save_path"
+        case contentPath = "content_path"
+        case lastActivity = "last_activity"
+    }
+
+    /// 用任务自身字段拼一条磁力链接，方便分享或重新添加。
+    var magnet: String? {
+        guard !hash.isEmpty else { return nil }
+        var text = "magnet:?xt=urn:btih:\(hash)"
+        text += "&dn=\(Self.escapeMagnet(name))"
+        if let tracker, !tracker.isEmpty {
+            text += "&tr=\(Self.escapeMagnet(tracker))"
+        }
+        return text
+    }
+
+    /// 只保留非保留字符，避免名称里的 & 或 # 把磁力链接截断。
+    private static func escapeMagnet(_ value: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
     var isDownloading: Bool {
@@ -73,6 +98,41 @@ struct QbhiveFeed: Codable, Hashable, Sendable, Identifiable {
     var lastError: String?
 
     var id: String { feedId ?? feedName ?? lastFetchAt ?? "feed" }
+}
+
+/// 限速规则（全局 limiter 的一段）。
+struct QbhiveLimitRule: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var enabled: Bool?
+    var match: String?
+    var uploadLimit: Int?
+    var ratioTarget: Double?
+    var minUploaded: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, enabled, match
+        case uploadLimit = "uploadLimit"
+        case ratioTarget = "ratioTarget"
+        case minUploaded = "minUploaded"
+    }
+}
+
+/// 蜂巢的全局 limiter 配置。
+struct QbhiveLimiterConfig: Codable, Hashable, Sendable {
+    var enabled: Bool?
+    var interval: Int?
+    var rules: [QbhiveLimitRule]?
+}
+
+/// `GET /api/config` 的外层结构，只解出 limiter。
+struct QbhiveConfigResponse: Codable, Sendable {
+    struct Payload: Codable, Sendable {
+        var limiter: QbhiveLimiterConfig?
+    }
+
+    var success: Bool?
+    var data: Payload?
 }
 
 struct QbhiveSnapshot: Codable, Sendable {

@@ -36,19 +36,45 @@ struct HuozhiClient: Sendable {
         try await get("/statistics/assets", query: [URLQueryItem(name: "book_id", value: String(bookID))])
     }
 
-    func transactions(bookID: Int, pageSize: Int = 20) async throws -> HuozhiTransactionPage {
-        let data = try await payload(
-            "/transactions",
-            query: [
-                URLQueryItem(name: "book_id", value: String(bookID)),
-                URLQueryItem(name: "page_size", value: String(pageSize))
-            ]
-        )
+    func transactions(
+        bookID: Int,
+        pageSize: Int = 20,
+        page: Int = 1,
+        filter: HuozhiTransactionFilter = HuozhiTransactionFilter()
+    ) async throws -> HuozhiTransactionPage {
+        var query: [URLQueryItem] = [
+            URLQueryItem(name: "book_id", value: String(bookID)),
+            URLQueryItem(name: "page", value: String(page)),
+            URLQueryItem(name: "page_size", value: String(pageSize))
+        ]
+        if !filter.normalizedKeyword.isEmpty {
+            query.append(URLQueryItem(name: "keyword", value: filter.normalizedKeyword))
+        }
+        if let type = filter.type, !type.isEmpty {
+            query.append(URLQueryItem(name: "type", value: type))
+        }
+        if let accountID = filter.accountID {
+            query.append(URLQueryItem(name: "account_id", value: String(accountID)))
+        }
+        if let categoryID = filter.categoryID {
+            query.append(URLQueryItem(name: "category_id", value: String(categoryID)))
+        }
+        if let start = filter.startDate {
+            query.append(URLQueryItem(name: "start_date", value: HuozhiDate.dayString(start)))
+        }
+        if let end = filter.endDate {
+            query.append(URLQueryItem(name: "end_date", value: HuozhiDate.dayString(end)))
+        }
+
+        let data = try await payload("/transactions", query: query)
         do {
             let raw = try HuozhiDate.decoder.decode(RawTransactionPage.self, from: data)
             return HuozhiTransactionPage(
                 grouped: raw.list?.grouped ?? raw.grouped ?? [],
-                summary: raw.list?.summary ?? raw.summary
+                summary: raw.list?.summary ?? raw.summary,
+                page: raw.pagination?.page,
+                pageSize: raw.pagination?.pageSize,
+                total: raw.pagination?.total
             )
         } catch {
             throw IntegrationAPIError.decoding("货殖流水：\(error.localizedDescription)")
@@ -61,9 +87,84 @@ struct HuozhiClient: Sendable {
             var summary: HuozhiPeriodSummary?
         }
 
+        struct Pagination: Decodable {
+            var page: Int?
+            var pageSize: Int?
+            var total: Int?
+
+            enum CodingKeys: String, CodingKey {
+                case page, total
+                case pageSize = "page_size"
+            }
+        }
+
         var list: List?
         var grouped: [HuozhiDayGroup]?
         var summary: HuozhiPeriodSummary?
+        var pagination: Pagination?
+    }
+
+    /// 局部更新一条流水。未传的字段由服务端保持原值。
+    func updateTransaction(id: Int, patch: HuozhiTransactionPatch) async throws -> HuozhiTransaction {
+        let body = try JSONEncoder().encode(patch)
+        let data = try await http.data("/transactions/\(id)", method: "PUT", body: body)
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        do {
+            return try HuozhiDate.decoder.decode(HuozhiTransaction.self, from: payload)
+        } catch {
+            throw IntegrationAPIError.decoding("货殖流水更新：\(error.localizedDescription)")
+        }
+    }
+
+    func createBudget(_ draft: HuozhiBudgetCreate) async throws -> HuozhiBudget {
+        let body = try JSONEncoder().encode(draft)
+        let data = try await http.data("/budgets", method: "POST", body: body)
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        do {
+            return try HuozhiDate.decoder.decode(HuozhiBudget.self, from: payload)
+        } catch {
+            throw IntegrationAPIError.decoding("货殖新建预算：\(error.localizedDescription)")
+        }
+    }
+
+    func updateBudget(id: Int, patch: HuozhiBudgetPatch) async throws -> HuozhiBudget {
+        let body = try JSONEncoder().encode(patch)
+        let data = try await http.data("/budgets/\(id)", method: "PUT", body: body)
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        do {
+            return try HuozhiDate.decoder.decode(HuozhiBudget.self, from: payload)
+        } catch {
+            throw IntegrationAPIError.decoding("货殖更新预算：\(error.localizedDescription)")
+        }
+    }
+
+    func deleteBudget(id: Int) async throws {
+        let data = try await http.data("/budgets/\(id)", method: "DELETE")
+        _ = try IntegrationEnvelope.unwrapCode(data)
+    }
+
+    func deleteTransaction(id: Int) async throws {
+        let data = try await http.data("/transactions/\(id)", method: "DELETE")
+        _ = try IntegrationEnvelope.unwrapCode(data)
+    }
+
+    func recoverTransaction(id: Int) async throws {
+        let data = try await http.data("/transactions/\(id)/recover", method: "POST")
+        _ = try IntegrationEnvelope.unwrapCode(data)
+    }
+
+    /// 回收站：已软删除的流水，按删除时间倒序。
+    func deletedTransactions(page: Int = 1, pageSize: Int = 30) async throws -> [HuozhiTransaction] {
+        let data = try await payload("/transactions/deleted", query: [
+            URLQueryItem(name: "page", value: String(page)),
+            URLQueryItem(name: "page_size", value: String(pageSize))
+        ])
+        if data == Data("null".utf8) { return [] }
+        do {
+            return try HuozhiDate.decoder.decode([HuozhiTransaction].self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("货殖回收站：\(error.localizedDescription)")
+        }
     }
 
     func creditSummary() async throws -> [HuozhiCreditCard] {
@@ -136,6 +237,40 @@ struct HuozhiClient: Sendable {
         let currency: String?
         let include_in_balance: Bool
         let include_in_budget: Bool
+    }
+
+    /// 收支统计。`dimension` 传 `all` 时同时返回分类排行与按天趋势。
+    func statistics(
+        bookID: Int,
+        startDate: Date,
+        endDate: Date,
+        dimension: String = "all"
+    ) async throws -> HuozhiStatistics {
+        let query: [URLQueryItem] = [
+            URLQueryItem(name: "book_id", value: String(bookID)),
+            URLQueryItem(name: "start_date", value: HuozhiDate.dayString(startDate)),
+            URLQueryItem(name: "end_date", value: HuozhiDate.dayString(endDate)),
+            URLQueryItem(name: "dimension", value: dimension)
+        ]
+        let data = try await payload("/statistics", query: query)
+        do {
+            return try HuozhiDate.decoder.decode(HuozhiStatistics.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("货殖统计：\(error.localizedDescription)")
+        }
+    }
+
+    /// 资产负债曲线，按月份倒推。
+    func assetTimeline(months: Int = 6) async throws -> [HuozhiAssetTimelinePoint] {
+        let data = try await payload("/statistics/assets/timeline", query: [
+            URLQueryItem(name: "months", value: String(months))
+        ])
+        if data == Data("null".utf8) { return [] }
+        do {
+            return try HuozhiDate.decoder.decode([HuozhiAssetTimelinePoint].self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("货殖资产时间线：\(error.localizedDescription)")
+        }
     }
 
     private func get<T: Decodable>(

@@ -13,6 +13,8 @@ struct NtfyScreen: View {
     @State private var store: NtfyModel
     @State private var showCredential = false
     @State private var browserTarget: BrowserTarget?
+    @State private var detailMessage: NtfyMessage?
+    @State private var showBatchDeleteConfirm = false
     @State private var showComposer = false
 
     init(
@@ -38,7 +40,8 @@ struct NtfyScreen: View {
                         state: state,
                         error: store.error ?? store.center.lastErrors["ntfy"],
                         onConfigure: { showCredential = true },
-                        onRetry: { Task { await store.refresh() } }
+                        onRetry: { Task { await store.refresh() } },
+                        isOffline: !model.network.isOnline
                     )
                     .listRowInsets(EdgeInsets())
                 }
@@ -97,11 +100,34 @@ struct NtfyScreen: View {
         }
         }
         .navigationTitle(service.name)
+        .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .searchable(text: $store.query, prompt: "搜索 ntfy 消息")
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker("优先级", selection: Binding(
+                        get: { store.priorityFilter },
+                        set: { store.priorityFilter = $0 }
+                    )) {
+                        ForEach(NtfyModel.PriorityFilter.allCases) { item in
+                            Text(item.title).tag(item)
+                        }
+                    }
+                    Divider()
+                    Button(store.isSelecting ? "退出批量选择" : "批量选择") {
+                        store.isSelecting.toggle()
+                        if !store.isSelecting {
+                            store.selectedIDs.removeAll()
+                        }
+                    }
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                }
+                .accessibilityLabel("筛选与批量选择")
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     showComposer = true
@@ -119,15 +145,45 @@ struct NtfyScreen: View {
         .refreshable {
             await store.refresh()
         }
+        .safeAreaInset(edge: .bottom) {
+            if store.isSelecting {
+                HStack(spacing: 12) {
+                    Button("全选") {
+                        store.selectAllVisible()
+                    }
+                    Spacer()
+                    Text("已选 \(store.selectedIDs.count)")
+                        .zmFont(.caption, monospacedDigit: true)
+                    Spacer()
+                    Button("标记已读") {
+                        Task { await store.markReadSelected() }
+                    }
+                    .disabled(store.selectedIDs.isEmpty || store.isBatchBusy)
+                    Button("删除", role: .destructive) {
+                        showBatchDeleteConfirm = true
+                    }
+                    .disabled(store.selectedIDs.isEmpty || store.isBatchBusy)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .background(.bar)
+            }
+        }
         .task(id: nativeTarget?.identifier) {
             await store.loadCache()
-            await store.present(nativeTarget)
+            // 离线时缓存就是数据源；present 会触发 refresh，跳过以免报错。
+            if model.network.isOnline {
+                await store.present(nativeTarget)
+            }
         }
         .task(id: store.query) {
             await store.search()
         }
         .refreshWhenIntegrationReady(center: store.center, serviceID: "ntfy") {
-            Task { await store.refresh() }
+            Task {
+                guard model.network.isOnline else { return }
+                await store.refresh()
+            }
         }
         .onChange(of: model.network.isOnline) { _, online in
             if online { Task { await store.refresh() } }
@@ -144,6 +200,27 @@ struct NtfyScreen: View {
             }
         }
         .inAppBrowser($browserTarget)
+        .sheet(item: $detailMessage) { message in
+            NtfyMessageDetailSheet(
+                message: message,
+                onOpenLink: { url in
+                    detailMessage = nil
+                    browserTarget = BrowserTarget(url: url)
+                }
+            )
+        }
+        .confirmationDialog(
+            "删除选中的 \(store.selectedIDs.count) 条消息？",
+            isPresented: $showBatchDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                Task { await store.deleteSelected() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后无法恢复；服务端也会同步移除这些消息。")
+        }
     }
 
     private var bannerState: IntegrationCenter.CredentialState? {
@@ -179,12 +256,26 @@ struct NtfyScreen: View {
         let expanded = store.expandedID == message.id
         return VStack(alignment: .leading, spacing: 7) {
             Button {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    store.expandedID = expanded ? nil : message.id
+                if store.isSelecting {
+                    store.toggleSelection(message)
+                } else {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        store.expandedID = expanded ? nil : message.id
+                    }
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
+                        if store.isSelecting {
+                            Image(systemName: store.selectedIDs.contains(message.id ?? "")
+                                ? "checkmark.circle.fill"
+                                : "circle")
+                                .foregroundStyle(
+                                    store.selectedIDs.contains(message.id ?? "")
+                                        ? Color.accentColor
+                                        : Color.secondary
+                                )
+                        }
                         Text(message.title?.isEmpty == false ? message.title! : (message.topic ?? "消息"))
                             .zmFont(.subheadline, weight: .medium)
                             .lineLimit(1)
@@ -225,6 +316,14 @@ struct NtfyScreen: View {
                         .foregroundStyle(.tint)
                     }
                     Spacer()
+                    Button {
+                        detailMessage = message
+                    } label: {
+                        Label("详情", systemImage: "info.circle")
+                            .zmFont(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
                     Button("删除", role: .destructive) {
                         Task { await store.delete(message) }
                     }
@@ -324,6 +423,90 @@ private struct NtfyComposeView: View {
             error = failure
         } else {
             dismiss()
+        }
+    }
+}
+
+// MARK: - 消息详情
+
+extension NtfyMessage: Identifiable {}
+
+private struct NtfyMessageDetailSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    let message: NtfyMessage
+    let onOpenLink: (URL) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if let title = message.title, !title.isEmpty {
+                        Text(title)
+                            .zmFont(.headline)
+                    }
+                    Text(message.message?.isEmpty == false ? message.message! : "（无正文）")
+                        .zmFont(.subheadline)
+                        .textSelection(.enabled)
+                } header: {
+                    Text("内容")
+                }
+
+                Section {
+                    if let topic = message.topic {
+                        LabeledContent("主题", value: topic)
+                    }
+                    if let time = message.time {
+                        LabeledContent(
+                            "时间",
+                            value: Date(timeIntervalSince1970: TimeInterval(time))
+                                .formatted(date: .abbreviated, time: .standard)
+                        )
+                    }
+                    if let priority = message.priority {
+                        LabeledContent("优先级", value: "\(priority)")
+                    }
+                    if let tags = message.tags, !tags.isEmpty {
+                        LabeledContent("标签", value: tags.map { "#\($0)" }.joined(separator: " "))
+                    }
+                    if let id = message.id {
+                        LabeledContent("消息 ID", value: id)
+                            .textSelection(.enabled)
+                    }
+                } header: {
+                    Text("元数据")
+                }
+
+                if let click = message.click, let url = URL(string: click) {
+                    Section {
+                        Button {
+                            onOpenLink(url)
+                        } label: {
+                            Label("打开链接", systemImage: "arrow.up.right.square")
+                        }
+                    } footer: {
+                        Text(click)
+                    }
+                }
+
+                if message.attachment != nil {
+                    Section {
+                        Text("这条消息带附件，附件详情仍在网页版查看。")
+                            .zmFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("消息详情")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
         }
     }
 }

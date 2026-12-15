@@ -84,8 +84,9 @@ struct AppSettings: Codable, Hashable, Sendable {
     /// 能力标签的平台初值。
     ///
     /// macOS 首页是 44pt 行条目，Glyph、名称、摘要已经在抢同一根横轴，
-    /// 再挂一个 14 行里出现 12 次的同款绿标签只会挤掉摘要；iOS 的 132pt 竖卡
-    /// 上下堆叠，横向余量够，保持开启。两端各自一份 `UserDefaults`，互不影响。
+    /// 再挂一个 14 行里出现 12 次的同款绿标签只会挤掉摘要；iOS 的竖卡是
+    /// 「图标在左、名称与摘要在右」的两段式，标签行单独占一行，横向挤不到摘要，
+    /// 保持开启。两端各自一份 `UserDefaults`，互不影响。
     static var defaultShowsCapabilityTags: Bool {
         #if os(iOS)
         true

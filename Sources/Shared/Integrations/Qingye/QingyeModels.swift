@@ -65,6 +65,30 @@ struct QingyeCareLog: Codable, Hashable, Sendable, Identifiable {
     var taskId: Int?
 }
 
+/// 青野设置（工作日 / 偏好 / 通知）。
+struct QingyeSettings: Codable, Hashable, Sendable {
+    var id: Int?
+    var workdays: String?
+    var prefs: String?
+    var notifyURL: String?
+    var digestHour: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, workdays, prefs
+        case notifyURL = "notifyURL"
+        case digestHour = "digestHour"
+    }
+
+    /// 工作日取值 1=周一 … 7=周日。
+    var workdaySet: Set<Int> {
+        Set(
+            (workdays ?? "1,2,3,4,5")
+                .split(separator: ",")
+                .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        )
+    }
+}
+
 struct QingyeSnapshot: Codable, Sendable {
     var rooms: [QingyeRoom]
     var plants: [QingyePlant]

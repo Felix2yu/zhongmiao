@@ -67,6 +67,14 @@ struct DiagnosticsView: View {
                 Text(integrationFooter)
             }
 
+            Section {
+                webVisitRows
+            } header: {
+                Text("网页跳转（本机）")
+            } footer: {
+                Text(webVisitFooter)
+            }
+
             Section("为什么离线有时不生效") {
                 bullet(
                     "你的部署是 Nginx + HTTPS，Service Worker 可以正常注册，离线缓存生效。只有临时改成 http://IP:端口 排障时才会失去离线能力。",
@@ -136,6 +144,47 @@ struct DiagnosticsView: View {
                         if index < definitions.count - 1 {
                             MacSettingsDivider()
                         }
+                    }
+                }
+            }
+
+            MacSettingsGroup(title: "网页跳转（本机）", footer: webVisitFooter) {
+                if model.webVisits.isEmpty {
+                    MacSettingsStackRow {
+                        Text("还没有进入过网页版")
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    ForEach(Array(model.webVisits.enumerated()), id: \.element.id) { index, visit in
+                        MacSettingsStackRow {
+                            HStack(spacing: 10.zmScaled(scale)) {
+                                VStack(alignment: .leading, spacing: 2.zmScaled(scale)) {
+                                    Text(visit.serviceName)
+                                        .zmFont(.subheadline)
+                                    Text("最近来源：\(visit.lastSource)")
+                                        .zmFont(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                VStack(alignment: .trailing, spacing: 2.zmScaled(scale)) {
+                                    Text("\(visit.visits) 次 · \(visit.durationText)")
+                                        .zmFont(.caption, monospacedDigit: true)
+                                        .foregroundStyle(.secondary)
+                                    Text(RelativeTime.short(visit.lastVisitedAt))
+                                        .zmFont(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                        if index < model.webVisits.count - 1 {
+                            MacSettingsDivider()
+                        }
+                    }
+
+                    MacSettingsDivider()
+
+                    MacSettingsButtonRow(title: "清空网页跳转统计", systemImage: "trash", role: .destructive) {
+                        model.clearWebVisits()
                     }
                 }
             }
@@ -334,6 +383,44 @@ struct DiagnosticsView: View {
 
     private var logFooter: String {
         "日志只保存在本机内存中，重启后清空。"
+    }
+
+    private var webVisitFooter: String {
+        "统计进入网页版的次数、来源与停留时长，只保存在本机，不上传。用来发现哪些原生页仍不够用。"
+    }
+
+    @ViewBuilder
+    private var webVisitRows: some View {
+        if model.webVisits.isEmpty {
+            Text("还没有进入过网页版")
+                .foregroundStyle(.secondary)
+        } else {
+            ForEach(model.webVisits) { visit in
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(visit.serviceName)
+                            .zmFont(.subheadline)
+                        Text("最近来源：\(visit.lastSource)")
+                            .zmFont(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("\(visit.visits) 次 · \(visit.durationText)")
+                            .zmFont(.caption, monospacedDigit: true)
+                            .foregroundStyle(.secondary)
+                        Text(RelativeTime.short(visit.lastVisitedAt))
+                            .zmFont(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+
+            Button("清空网页跳转统计", role: .destructive) {
+                model.clearWebVisits()
+            }
+        }
     }
 
     @ViewBuilder

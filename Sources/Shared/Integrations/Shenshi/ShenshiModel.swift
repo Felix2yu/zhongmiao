@@ -18,6 +18,11 @@ final class ShenshiModel {
     private(set) var busyHabitIDs: Set<Int64> = []
     var expandedTaskID: Int64?
 
+    // 批量选择。
+    var isSelecting = false
+    var selectedIDs: Set<Int64> = []
+    private(set) var isBatchBusy = false
+
     init(service: ServiceDefinition, baseURL: URL, center: IntegrationCenter) {
         self.service = service
         self.baseURL = baseURL
@@ -74,6 +79,42 @@ final class ShenshiModel {
         isLoading = false
     }
 
+    // MARK: - 批量操作
+
+    func toggleSelection(_ task: ShenshiTask) {
+        if selectedIDs.contains(task.id) {
+            selectedIDs.remove(task.id)
+        } else {
+            selectedIDs.insert(task.id)
+        }
+    }
+
+    func selectAll(_ tasks: [ShenshiTask]) {
+        selectedIDs = Set(tasks.map(\.id))
+    }
+
+    func clearSelection() {
+        selectedIDs.removeAll()
+        isSelecting = false
+    }
+
+    /// 返回 nil 表示成功，否则是错误文案。
+    func batch(_ action: String) async -> String? {
+        guard !selectedIDs.isEmpty else { return "未选择任务" }
+        isBatchBusy = true
+        defer { isBatchBusy = false }
+        do {
+            _ = try await client.batchTasks(ids: Array(selectedIDs), action: action)
+            selectedIDs.removeAll()
+            await refresh()
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "shenshi")
+            return message
+        }
+    }
+
     func complete(_ task: ShenshiTask, completed: Bool) async {
         guard !busyTaskIDs.contains(task.id) else { return }
         busyTaskIDs.insert(task.id)
@@ -106,9 +147,26 @@ final class ShenshiModel {
         title: String,
         notes: String,
         dueDate: Date?,
-        priority: Int
+        priority: Int,
+        isOffline: Bool = false
     ) async -> String? {
         let day = dueDate.map(ShenshiDate.dayString(from:))
+        if isOffline {
+            guard task == nil else { return "编辑任务需要联网" }
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "shenshi",
+                kind: .shenshiTask,
+                title: title,
+                payload: [
+                    "title": title,
+                    "notes": notes,
+                    "due_date": day ?? "",
+                    "priority": String(priority),
+                    "client_id": UUID().uuidString
+                ]
+            ))
+            return nil
+        }
         do {
             if let task {
                 _ = try await client.updateTask(

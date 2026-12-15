@@ -21,6 +21,11 @@ final class QingyeModel {
     var selectedRoomID: Int?
     var expandedTaskID: Int?
 
+    // 提醒与摘要设置。
+    private(set) var settings: QingyeSettings?
+    private(set) var isLoadingSettings = false
+    private(set) var settingsError: String?
+
     /// 点通知进来时要看的那一天。
     var focusDate: Date?
 
@@ -72,8 +77,9 @@ final class QingyeModel {
         do {
             async let rooms = client.rooms()
             async let plants = client.plants()
-            async let tasks = client.upcomingTasks()
-            async let logs = client.careLogs()
+            // 不再只取未来 14 天：全量进行中任务才能覆盖「以后」与远期提醒。
+            async let tasks = client.tasks()
+            async let logs = client.careLogs(limit: 60)
             let value = QingyeSnapshot(
                 rooms: try await rooms,
                 plants: try await plants,
@@ -89,6 +95,67 @@ final class QingyeModel {
             center.reportError(error, for: "qingye")
         }
         isLoading = false
+    }
+
+    // MARK: - 设置
+
+    func loadSettings() async {
+        guard !isLoadingSettings else { return }
+        isLoadingSettings = true
+        settingsError = nil
+        defer { isLoadingSettings = false }
+        do {
+            settings = try await client.settings()
+        } catch {
+            settingsError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "qingye")
+        }
+    }
+
+    func saveWorkdays(_ days: Set<Int>) async -> String? {
+        guard !days.isEmpty else { return "至少选择一个工作日" }
+        do {
+            settings = try await client.updateWorkdays(Array(days))
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            settingsError = message
+            center.reportError(error, for: "qingye")
+            return message
+        }
+    }
+
+    func saveNotifyURL(_ url: String) async -> String? {
+        do {
+            settings = try await client.saveNotifyURL(url.trimmingCharacters(in: .whitespacesAndNewlines))
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            settingsError = message
+            center.reportError(error, for: "qingye")
+            return message
+        }
+    }
+
+    func saveDigestHour(_ hour: Int) async -> String? {
+        do {
+            settings = try await client.saveDigestHour(hour)
+            return nil
+        } catch {
+            let message = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            settingsError = message
+            center.reportError(error, for: "qingye")
+            return message
+        }
+    }
+
+    /// 发送一条测试通知。返回可展示的文案。
+    func sendTestNotification() async -> String {
+        do {
+            return try await client.testNotification()
+        } catch {
+            return (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
     }
 
     // MARK: - 操作
@@ -169,8 +236,45 @@ final class QingyeModel {
         busyTaskIDs.remove(task.id)
     }
 
-    func recordCare(plant: QingyePlant, type: String, title: String) async {
+    func recordCare(plant: QingyePlant, type: String, title: String, isOffline: Bool = false) async {
         guard !busyPlantIDs.contains(plant.id) else { return }
+        if isOffline {
+            let now = Date()
+            // 先在本地补一条养护记录，界面立刻有反馈；联网补发后用服务端结果刷新。
+            if let snapshot {
+                var logs = snapshot.careLogs
+                logs.insert(QingyeCareLog(
+                    id: -Int(now.timeIntervalSince1970),
+                    plantId: plant.id,
+                    plant: plant,
+                    type: type,
+                    title: title,
+                    at: now,
+                    note: "",
+                    source: "offline",
+                    taskId: nil
+                ), at: 0)
+                self.snapshot = QingyeSnapshot(
+                    rooms: snapshot.rooms,
+                    plants: snapshot.plants,
+                    tasks: snapshot.tasks,
+                    careLogs: logs
+                )
+            }
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qingye",
+                kind: .qingyeCareLog,
+                title: "\(title) · \(plant.name)",
+                payload: [
+                    "plant_id": String(plant.id),
+                    "type": type,
+                    "title": title,
+                    "note": "",
+                    "at": String(now.timeIntervalSince1970)
+                ]
+            ))
+            return
+        }
         busyPlantIDs.insert(plant.id)
         do {
             _ = try await client.addCareLog(

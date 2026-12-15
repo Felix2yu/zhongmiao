@@ -131,6 +131,69 @@ struct QiansiClient: Sendable {
         try await http.send("/events/\(id)", method: "DELETE")
     }
 
+    /// 改约会。
+    ///
+    /// `PUT /events/{id}` 是整行覆盖：不带的列会被写空，派生列原样回传又会被当成新输入。
+    /// 所以先读完整对象，只替换表单管理的字段，其余（类型、礼金、备注等）按原值回写。
+    func updateEvent(
+        id: String,
+        title: String,
+        date: String,
+        participantIDs: [String],
+        location: String,
+        summary: String
+    ) async throws -> QiansiEvent {
+        let data = try await http.data("/events/\(id)")
+        guard var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw IntegrationAPIError.decoding("牵丝约会详情不是 JSON 对象")
+        }
+
+        let expenses = object["expenses"] as? [[String: Any]] ?? []
+        let bills = object["bills"] as? [[String: Any]] ?? []
+        let ownExpenseID = object["expense_transaction_id"] as? String
+
+        object["title"] = title
+        object["event_date"] = date
+        object["participant_ids"] = participantIDs
+        object["summary"] = summary
+        // 地点未改动就保留原来的多地点结构；改过才替换成单条。
+        let existingLocation = (object["location"] as? String)
+            ?? ((object["locations"] as? [String]) ?? []).joined(separator: " · ")
+        let trimmedLocation = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedLocation != existingLocation {
+            object["locations"] = trimmedLocation.isEmpty ? [] : [trimmedLocation]
+            object["location"] = trimmedLocation
+        }
+
+        // 读取时算出来的派生字段不回传，否则服务端会按错误口径重算或误判「有账单」。
+        for key in [
+            "participants", "expenses", "bills", "type_name", "type_color",
+            "bill_count", "created_at", "updated_at", "expense_transaction_id",
+            "gift_transaction_id"
+        ] {
+            object.removeValue(forKey: key)
+        }
+
+        // 开销：有关联账单时以账单为准，不回传金额；否则只回写事件自己认领的那笔。
+        object.removeValue(forKey: "expense_fen")
+        object.removeValue(forKey: "expense_person_id")
+        if bills.isEmpty,
+           let own = expenses.first(where: { ($0["id"] as? String) == ownExpenseID }) {
+            object["expense_fen"] = own["amount_fen"] as? Int ?? 0
+            if let person = own["person_id"] as? String, !person.isEmpty {
+                object["expense_person_id"] = person
+            }
+        }
+
+        let body = try JSONSerialization.data(withJSONObject: object)
+        let response = try await http.data("/events/\(id)", method: "PUT", body: body)
+        do {
+            return try JSONDecoder().decode(QiansiEvent.self, from: response)
+        } catch {
+            throw IntegrationAPIError.decoding("牵丝编辑约会：\(error.localizedDescription)")
+        }
+    }
+
     /// 编辑联系人。
     ///
     /// `PUT /people/{id}` 是整行覆盖，只带改过的字段会把其余列清空；
@@ -164,6 +227,60 @@ struct QiansiClient: Sendable {
         }
     }
 
+    // MARK: - 全局搜索
+
+    func search(query: String, limit: Int = 8) async throws -> [QiansiSearchResult] {
+        try await getList(
+            "/search",
+            query: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "limit", value: String(limit))
+            ],
+            keys: ["results", "items"]
+        )
+    }
+
+    // MARK: - 提醒
+
+    func createReminder(title: String, dueAt: String, personID: String?) async throws -> QiansiReminder {
+        let body = try JSONEncoder().encode(
+            ReminderBody(person_id: personID, title: title, due_at: dueAt)
+        )
+        return try await post("/reminders", body: body)
+    }
+
+    func deleteReminder(id: String) async throws {
+        try await http.send("/reminders/\(id)", method: "DELETE")
+    }
+
+    // MARK: - 联系人详情
+
+    func personTimeline(id: String) async throws -> [QiansiTimelineItem] {
+        try await getList("/people/\(id)/timeline", keys: ["timeline", "items"])
+    }
+
+    func personIntimacy(id: String) async throws -> QiansiIntimacy {
+        let data = try await http.data("/people/\(id)/intimacy")
+        do {
+            return try JSONDecoder().decode(QiansiIntimacy.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("牵丝亲密度：\(error.localizedDescription)")
+        }
+    }
+
+    func personIntroPath(id: String) async throws -> QiansiIntroPath {
+        let data = try await http.data("/people/\(id)/intro-path")
+        do {
+            return try JSONDecoder().decode(QiansiIntroPath.self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("牵丝认识路径：\(error.localizedDescription)")
+        }
+    }
+
+    func personFields(id: String) async throws -> [QiansiPersonField] {
+        try await getList("/people/\(id)/fields", keys: ["fields", "items"])
+    }
+
     private func rawPerson(id: String) async throws -> [String: Any] {
         let data = try await http.data("/people/\(id)")
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -187,6 +304,13 @@ struct QiansiClient: Sendable {
         let event_date: String
         let participant_ids: [String]
         let locations: [String]
+    }
+
+    private struct ReminderBody: Encodable {
+        let person_id: String?
+        let title: String
+        let due_at: String
+        let ref_type = "custom"
     }
 
     private func getList<T: Decodable>(

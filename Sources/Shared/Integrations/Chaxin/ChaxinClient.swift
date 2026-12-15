@@ -35,11 +35,12 @@ struct ChaxinClient: Sendable {
         }
     }
 
-    func notifications(limit: Int = 20) async throws -> [ChaxinNotification] {
-        let data = try await http.data(
-            "/notifications",
-            query: [URLQueryItem(name: "limit", value: String(limit))]
-        )
+    func notifications(limit: Int = 20, status: String? = nil) async throws -> [ChaxinNotification] {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let status, !status.isEmpty {
+            query.append(URLQueryItem(name: "status", value: status))
+        }
+        let data = try await http.data("/notifications", query: query)
         do {
             return try JSONDecoder().decode([ChaxinNotification].self, from: data)
         } catch {

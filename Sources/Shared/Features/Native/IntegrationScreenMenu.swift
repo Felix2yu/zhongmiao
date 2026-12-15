@@ -53,7 +53,7 @@ struct IntegrationScreenMenu: View {
             case .web:
                 if let url = model.url(for: service) {
                     NavigationStack {
-                        ServiceScreen(service: service, initialURL: url)
+                        ServiceScreen(service: service, initialURL: url, source: "页面菜单")
                     }
                 }
             }

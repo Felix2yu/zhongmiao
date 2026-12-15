@@ -18,6 +18,7 @@ struct ChaxinScreen: View {
     @State private var pendingDelete: ChaxinRepo?
     @State private var busyRepoIDs: Set<Int64> = []
     @State private var showSettings = false
+    @State private var repoQuery = ""
 
     init(
         service: ServiceDefinition,
@@ -51,6 +52,19 @@ struct ChaxinScreen: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
             }
 
+            if !store.center.drafts(for: "chaxin").isEmpty {
+                Section {
+                    IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "chaxin")) {
+                        Task {
+                            await store.center.flushOfflineDrafts()
+                            await store.refresh()
+                        }
+                    }
+                } footer: {
+                    Text("离线期间添加的仓库先存在本机，联网后自动写回茶心。")
+                }
+            }
+
             if isWorking {
                 Section {
                     HStack(spacing: 8) {
@@ -78,7 +92,8 @@ struct ChaxinScreen: View {
                         state: store.center.state(for: "chaxin"),
                         error: error,
                         onConfigure: {},
-                        onRetry: { Task { await store.refresh() } }
+                        onRetry: { Task { await store.refresh() } },
+                        isOffline: !model.network.isOnline
                     )
                     .listRowInsets(EdgeInsets())
                 }
@@ -144,8 +159,14 @@ struct ChaxinScreen: View {
             }
 
             if let repos = store.snapshot?.repos, !repos.isEmpty {
+                let filtered = filteredRepos(repos)
                 Section {
-                    ForEach(repos.prefix(30)) { repo in
+                    if filtered.isEmpty {
+                        Text("没有匹配的仓库")
+                            .zmFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(filtered) { repo in
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(repo.fullName)
@@ -187,24 +208,32 @@ struct ChaxinScreen: View {
                         .padding(.vertical, 1)
                     }
                 } header: {
-                    Text("仓库")
+                    Text("仓库（\(filtered.count)/\(repos.count)）")
                 }
             }
 
             Section {
+                NavigationLink {
+                    ChaxinNotificationHistoryView(baseURL: baseURL)
+                } label: {
+                    Label("通知历史", systemImage: "clock.arrow.circlepath")
+                }
+
                 NavigationLink {
                     ServiceScreen(service: service, initialURL: baseURL)
                 } label: {
                     Label("仓库管理与监控设置", systemImage: "safari")
                 }
             } footer: {
-                Text("仓库管理与 GitHub Token 都可在原生完成；检查间隔等其余设置仍在网页版。")
+                Text("仓库列表、通知历史、GitHub Token 与仓库监控都可在原生完成；检查间隔等其余设置仍在网页版。")
             }
         }
         .navigationTitle(service.name)
+        .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .searchable(text: $repoQuery, prompt: "搜索仓库")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -242,7 +271,9 @@ struct ChaxinScreen: View {
         }
         .task {
             await store.loadCache()
-            await store.refreshIfNeeded()
+            if model.network.isOnline {
+                await store.refreshIfNeeded()
+            }
         }
         .onChange(of: model.network.isOnline) { _, online in
             if online { Task { await store.refresh() } }
@@ -298,6 +329,16 @@ struct ChaxinScreen: View {
         .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
+    private func filteredRepos(_ repos: [ChaxinRepo]) -> [ChaxinRepo] {
+        let keyword = repoQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return repos }
+        return repos.filter { repo in
+            repo.fullName.localizedCaseInsensitiveContains(keyword)
+                || (repo.description ?? "").localizedCaseInsensitiveContains(keyword)
+                || (repo.language ?? "").localizedCaseInsensitiveContains(keyword)
+        }
+    }
+
     private func repoSubtitle(_ repo: ChaxinRepo) -> String {
         var parts: [String] = []
         if let language = repo.language, !language.isEmpty { parts.append(language) }
@@ -309,6 +350,17 @@ struct ChaxinScreen: View {
     private func addRepo(_ fullName: String) async -> String? {
         let trimmed = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "请输入 owner/repo。" }
+        if !model.network.isOnline {
+            store.center.enqueueDraft(OfflineDraft(
+                serviceID: "chaxin",
+                kind: .chaxinAddRepo,
+                title: "添加仓库：\(trimmed)",
+                payload: ["full_name": trimmed]
+            ))
+            actionError = nil
+            actionNote = "当前离线，已加入待添加队列，联网后自动添加 \(trimmed)"
+            return nil
+        }
         isWorking = true
         actionError = nil
         actionNote = nil
@@ -565,6 +617,192 @@ private struct ChaxinSettingsSheet: View {
             } else {
                 message = result.githubTokenSet ? "Token 已保存" : "Token 已清除"
             }
+            await load()
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+}
+
+// MARK: - 通知历史
+
+private struct ChaxinNotificationHistoryView: View {
+
+    let baseURL: URL
+
+    private enum StatusFilter: String, CaseIterable, Identifiable {
+        case all
+        case sent
+        case failed
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .all: "全部"
+            case .sent: "已发送"
+            case .failed: "失败"
+            }
+        }
+        var value: String? { self == .all ? nil : rawValue }
+    }
+
+    @State private var notifications: [ChaxinNotification] = []
+    @State private var filter: StatusFilter = .all
+    @State private var isLoading = false
+    @State private var error: String?
+    @State private var message: String?
+    @State private var retryingIDs: Set<Int64> = []
+
+    private var filtered: [ChaxinNotification] {
+        notifications
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Picker("状态", selection: $filter) {
+                    ForEach(StatusFilter.allCases) { item in
+                        Text(item.title).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            if let error {
+                Section {
+                    Text(error)
+                        .zmFont(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+            if let message {
+                Section {
+                    Text(message)
+                        .zmFont(.caption)
+                        .foregroundStyle(.green)
+                }
+            }
+
+            if isLoading && filtered.isEmpty {
+                Section {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在加载通知历史…")
+                            .zmFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if filtered.isEmpty {
+                Section {
+                    EmptyStateView(
+                        symbol: "bell.slash",
+                        title: "没有通知记录",
+                        message: "察新发现新版本并推送后，会在这里留下发送结果。"
+                    )
+                    .listRowBackground(Color.clear)
+                }
+            } else {
+                Section {
+                    ForEach(filtered) { notification in
+                        notificationRow(notification)
+                    }
+                } footer: {
+                    Text("失败的通知可以重试；已发送的记录只做留档。")
+                }
+            }
+        }
+        .navigationTitle("通知历史")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task(id: filter) { await load() }
+        .refreshable { await load() }
+    }
+
+    private func notificationRow(_ notification: ChaxinNotification) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(notification.fullName ?? "未知仓库")
+                    .zmFont(.subheadline, weight: .medium)
+                    .lineLimit(1)
+                if let tag = notification.tag, !tag.isEmpty {
+                    Text(tag)
+                        .zmFont(.caption2, monospacedDigit: true)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                statusBadge(notification.status)
+            }
+            if let body = notification.releaseBody, !body.isEmpty {
+                Text(body)
+                    .zmFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            HStack(spacing: 10) {
+                if let sent = ChaxinDate.display(notification.sentAt) {
+                    Text("发送于 \(sent)")
+                        .zmFont(.caption2)
+                        .foregroundStyle(.tertiary)
+                } else if let released = ChaxinDate.display(notification.releasedAt) {
+                    Text("发布于 \(released)")
+                        .zmFont(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+                if notification.status == "failed" {
+                    Button {
+                        Task { await retry(notification) }
+                    } label: {
+                        if retryingIDs.contains(notification.id) {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("重发")
+                                .zmFont(.caption2)
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(retryingIDs.contains(notification.id))
+                }
+            }
+            if let error = notification.error, !error.isEmpty {
+                Text(error)
+                    .zmFont(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func statusBadge(_ status: String?) -> some View {
+        let title = status == "failed" ? "失败" : (status == "sent" ? "已发送" : "待定")
+        let tint: Color = status == "failed" ? .red : (status == "sent" ? .green : .secondary)
+        return Text(title)
+            .zmFont(.caption2, weight: .medium)
+            .foregroundStyle(tint)
+    }
+
+    private func load() async {
+        isLoading = true
+        error = nil
+        defer { isLoading = false }
+        do {
+            notifications = try await ChaxinClient(baseURL: baseURL)
+                .notifications(limit: 100, status: filter.value)
+            message = nil
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func retry(_ notification: ChaxinNotification) async {
+        retryingIDs.insert(notification.id)
+        message = nil
+        defer { retryingIDs.remove(notification.id) }
+        do {
+            try await ChaxinClient(baseURL: baseURL).retryNotification(id: notification.id)
+            message = "已重新发送 \(notification.fullName ?? "通知")"
             await load()
         } catch {
             self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription

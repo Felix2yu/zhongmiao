@@ -142,6 +142,149 @@ struct QiansiStats: Codable, Hashable, Sendable {
     }
 }
 
+/// 联系人详情时间线的一条记录（约会 / 备忘 / 往来金额 / 纪念日）。
+struct QiansiTimelineItem: Codable, Hashable, Sendable, Identifiable {
+    var date: String
+    var type: String?
+    var title: String
+    var personId: String?
+    var personName: String?
+    var gapDays: Int?
+    var id: String
+
+    enum CodingKeys: String, CodingKey {
+        case date, type, title, id
+        case personId = "person_id"
+        case personName = "person_name"
+        case gapDays = "gap_days"
+    }
+
+    var typeTitle: String {
+        switch type {
+        case "event": "约会"
+        case "memo": "备忘"
+        case "transaction": "往来"
+        case "anniversary": "纪念日"
+        default: type ?? "记录"
+        }
+    }
+
+    var symbol: String {
+        switch type {
+        case "event": "calendar"
+        case "memo": "note.text"
+        case "transaction": "yensign.circle"
+        case "anniversary": "birthday.cake"
+        default: "circle"
+        }
+    }
+}
+
+struct QiansiIntimacy: Codable, Hashable, Sendable {
+
+    struct TrendPoint: Codable, Hashable, Sendable, Identifiable {
+        var day: String
+        var score: Int
+
+        var id: String { day }
+    }
+
+    var currentScore: Int?
+    var grade: Int?
+    var recentEvents: Int?
+    var lastInteraction: String?
+    var tags: [String]?
+    var trend: [TrendPoint]?
+
+    enum CodingKeys: String, CodingKey {
+        case grade, tags, trend
+        case currentScore = "current_score"
+        case recentEvents = "recent_events"
+        case lastInteraction = "last_interaction"
+    }
+}
+
+struct QiansiIntroPath: Codable, Hashable, Sendable {
+
+    struct Hop: Codable, Hashable, Sendable, Identifiable {
+        var id: String
+        var name: String
+        var edgeTypes: [String]?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name
+            case edgeTypes = "edge_types"
+        }
+    }
+
+    var chain: [Hop]?
+    var reachesSelf: Bool?
+    var broken: Bool?
+    var cyclic: Bool?
+    var directTypes: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case chain, broken, cyclic
+        case reachesSelf = "reaches_self"
+        case directTypes = "direct_types"
+    }
+}
+
+struct QiansiPersonField: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var personId: String?
+    var label: String
+    var value: String?
+    var sortOrder: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, value
+        case personId = "person_id"
+        case sortOrder = "sort_order"
+    }
+}
+
+/// 全局搜索的一条结果（联系人 / 约会 / 备忘 / 往来 / 纪念日）。
+struct QiansiSearchResult: Codable, Hashable, Sendable, Identifiable {
+    var type: String?
+    var id: String
+    var title: String
+    var subtitle: String?
+    var date: String?
+    var path: String?
+
+    var typeTitle: String {
+        switch type {
+        case "person": "联系人"
+        case "event": "约会"
+        case "memo": "备忘"
+        case "transaction": "往来"
+        case "anniversary": "纪念日"
+        default: type ?? "记录"
+        }
+    }
+
+    var symbol: String {
+        switch type {
+        case "person": "person.crop.circle"
+        case "event": "calendar"
+        case "memo": "note.text"
+        case "transaction": "yensign.circle"
+        case "anniversary": "birthday.cake"
+        default: "magnifyingglass"
+        }
+    }
+}
+
+/// 联系人详情页一次性聚合的数据。
+struct QiansiPersonDetail: Sendable {
+    var timeline: [QiansiTimelineItem]
+    var intimacy: QiansiIntimacy?
+    var introPath: QiansiIntroPath?
+    var introPathError: String?
+    var fields: [QiansiPersonField]
+}
+
 struct QiansiSnapshot: Codable, Sendable {
     var people: [QiansiPerson]
     var anniversaries: [QiansiAnniversary]

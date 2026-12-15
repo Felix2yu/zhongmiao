@@ -37,6 +37,16 @@ final class QiansiModel {
     var searchText = ""
     var expandedID: String?
 
+    // 联系人详情按需加载。
+    private(set) var personDetail: QiansiPersonDetail?
+    private(set) var isLoadingPersonDetail = false
+    private(set) var personDetailError: String?
+
+    // 全局搜索。
+    private(set) var globalSearchResults: [QiansiSearchResult] = []
+    private(set) var isSearchingGlobal = false
+    private(set) var globalSearchError: String?
+
     init(service: ServiceDefinition, baseURL: URL, center: IntegrationCenter) {
         self.service = service
         self.baseURL = baseURL
@@ -108,6 +118,104 @@ final class QiansiModel {
             return
         } catch {
             self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    /// 加载联系人详情：时间线、亲密度、认识路径与自定义字段。
+    func loadPersonDetail(personID: String) async {
+        guard !isLoadingPersonDetail else { return }
+        isLoadingPersonDetail = true
+        personDetail = nil
+        personDetailError = nil
+        defer { isLoadingPersonDetail = false }
+
+        do {
+            async let timelineTask = client.personTimeline(id: personID)
+            async let intimacyTask = client.personIntimacy(id: personID)
+            async let fieldsTask = client.personFields(id: personID)
+
+            var detail = QiansiPersonDetail(
+                timeline: try await timelineTask,
+                intimacy: try await intimacyTask,
+                introPath: nil,
+                introPathError: nil,
+                fields: try await fieldsTask
+            )
+            // 认识路径依赖服务端「我是谁」设置，未设置时会返回 400，单独降级不影响其余内容。
+            do {
+                detail.introPath = try await client.personIntroPath(id: personID)
+            } catch {
+                detail.introPathError = (error as? IntegrationAPIError)?.userMessage
+                    ?? error.localizedDescription
+            }
+            personDetail = detail
+        } catch {
+            personDetailError = (error as? IntegrationAPIError)?.userMessage
+                ?? error.localizedDescription
+            center.reportError(error, for: "qiansi")
+        }
+    }
+
+    /// 跨模块全局搜索。
+    func searchGlobal(_ query: String) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            globalSearchResults = []
+            globalSearchError = nil
+            return
+        }
+        isSearchingGlobal = true
+        globalSearchError = nil
+        defer { isSearchingGlobal = false }
+        do {
+            globalSearchResults = try await client.search(query: trimmed)
+        } catch {
+            globalSearchResults = []
+            globalSearchError = (error as? IntegrationAPIError)?.userMessage
+                ?? error.localizedDescription
+        }
+    }
+
+    func createReminder(title: String, dueAt: Date, personID: String?) async -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            error = "提醒标题不能为空"
+            return false
+        }
+        do {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = .current
+            formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+            _ = try await client.createReminder(
+                title: trimmed,
+                dueAt: formatter.string(from: dueAt),
+                personID: personID
+            )
+            await refresh()
+            return true
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "qiansi")
+            return false
+        }
+    }
+
+    /// 删除自定义提醒。派生提醒（纪念日/承诺/联系节奏）后端不允许删除。
+    func deleteReminder(id: String) async -> Bool {
+        do {
+            try await client.deleteReminder(id: id)
+            if var value = snapshot {
+                value.reminders.removeAll { $0.id == id }
+                snapshot = value
+                await center.cache.save(value, serviceID: "qiansi")
+            }
+            await rescheduleReminders()
+            return true
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "qiansi")
+            return false
         }
     }
 
@@ -212,6 +320,38 @@ final class QiansiModel {
     /// 按 id 找原始纪念日（编辑时要按原始记录回写）。
     func anniversary(id: String) -> QiansiAnniversary? {
         snapshot?.anniversaries.first { $0.id == id }
+    }
+
+    /// 按 id 找原始约会（编辑时要按原始记录回写）。
+    func event(id: String) -> QiansiEvent? {
+        snapshot?.events.first { $0.id == id }
+    }
+
+    /// 改约会。服务端是整行覆盖，未在表单里的字段由客户端按原值回写。
+    func updateEvent(
+        _ original: QiansiEvent,
+        title: String,
+        date: Date,
+        participantIDs: [String],
+        location: String,
+        summary: String
+    ) async -> Bool {
+        do {
+            _ = try await client.updateEvent(
+                id: original.id,
+                title: title,
+                date: QiansiLocalDate.dayString(date),
+                participantIDs: participantIDs,
+                location: location,
+                summary: summary
+            )
+            await refresh()
+            return true
+        } catch {
+            self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+            center.reportError(error, for: "qiansi")
+            return false
+        }
     }
 
     /// 编辑联系人。成功返回 nil，失败返回错误文案。
