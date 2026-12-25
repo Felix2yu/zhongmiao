@@ -14,10 +14,11 @@ permissions:
   contents: read
 
 jobs:
-  core:
-    name: 核心包测试
+  # 一次 xcode-27 runner 调用完成核心包测试、双端构建与打包。
+  build:
+    name: 核心测试与双端构建打包
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
 
@@ -41,30 +42,20 @@ jobs:
           restore-keys: swiftpm-${{ runner.os }}-
 
       - name: Core tests
+        timeout-minutes: 20
         run: swift test --package-path Packages/ZhongmiaoCore
 
-  build:
-    name: iOS 与 macOS 构建打包
-    runs-on: xcode-27
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Use the newest installed Xcode
-        run: |
-          xcode=$(find /Applications -maxdepth 1 -name 'Xcode*.app' -print | sort -V | tail -1)
-          sudo xcode-select -s "$xcode/Contents/Developer"
-          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
-          xcodebuild -version
-
       - name: Install XcodeGen
+        timeout-minutes: 10
         run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
       - name: Generate project
+        timeout-minutes: 5
         run: xcodegen generate
 
       # .xcodeproj 是生成物、不入库；CI 只验证能编译，签名交给本地/发布流程。
       - name: Build iOS (simulator)
+        timeout-minutes: 25
         run: |
           xcodebuild \
             -project Zhongmiao.xcodeproj \
@@ -76,6 +67,7 @@ jobs:
             build
 
       - name: Build macOS
+        timeout-minutes: 25
         run: |
           xcodebuild \
             -project Zhongmiao.xcodeproj \
@@ -86,6 +78,7 @@ jobs:
             build
 
       - name: Package app bundles
+        timeout-minutes: 5
         run: |
           IOS_APP=".build/derived/Build/Products/Debug-iphonesimulator/Zhongmiao.app"
           MAC_APP=".build/derived/Build/Products/Debug/Zhongmiao.app"
