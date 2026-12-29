@@ -200,14 +200,21 @@ struct NtfyScreen: View {
             }
         }
         .inAppBrowser($browserTarget)
-        .sheet(item: $detailMessage) { message in
-            NtfyMessageDetailSheet(
-                message: message,
-                onOpenLink: { url in
-                    detailMessage = nil
-                    browserTarget = BrowserTarget(url: url)
-                }
+        .sheet(
+            isPresented: Binding(
+                get: { detailMessage != nil },
+                set: { if !$0 { detailMessage = nil } }
             )
+        ) {
+            if let message = detailMessage {
+                NtfyMessageDetailSheet(
+                    message: message,
+                    onOpenLink: { url in
+                        detailMessage = nil
+                        browserTarget = BrowserTarget(url: url)
+                    }
+                )
+            }
         }
         .confirmationDialog(
             "删除选中的 \(store.selectedIDs.count) 条消息？",
@@ -428,8 +435,6 @@ private struct NtfyComposeView: View {
 }
 
 // MARK: - 消息详情
-
-extension NtfyMessage: Identifiable {}
 
 private struct NtfyMessageDetailSheet: View {
 

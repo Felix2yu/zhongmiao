@@ -1421,9 +1421,10 @@ private struct MujianPhotoStrip: View {
                         }
                     }
 
+                    let uploading = isUploading
                     PhotosPicker(selection: $picked, matching: .images) {
                         VStack(spacing: 4) {
-                            if isUploading {
+                            if uploading {
                                 ProgressView().controlSize(.small)
                             } else {
                                 Image(systemName: "plus")

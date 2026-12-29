@@ -533,7 +533,7 @@ enum HuozhiDate {
         queryDateFormatter.string(from: date)
     }
 
-    nonisolated(unsafe) private static let queryDateFormatter: DateFormatter = {
+    private static let queryDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = .current

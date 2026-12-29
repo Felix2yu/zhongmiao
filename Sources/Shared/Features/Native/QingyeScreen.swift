@@ -670,8 +670,9 @@ private struct QingyeAddPlantSheet: View {
                 }
 
                 Section("照片") {
+                    let hasPhoto = photoData != nil
                     PhotosPicker(selection: $pickedPhoto, matching: .images) {
-                        Label(photoData == nil ? "选择照片" : "重新选择", systemImage: "photo")
+                        Label(hasPhoto ? "选择照片" : "重新选择", systemImage: "photo")
                     }
                     .onChange(of: pickedPhoto) { _, item in
                         guard let item else { return }
@@ -1508,9 +1509,10 @@ private struct QingyePhotoUploadSheet: View {
                             Text(plant.name).tag(plant.id)
                         }
                     }
+                    let hasImage = imageData != nil
                     PhotosPicker(selection: $picked, matching: .images) {
                         Label(
-                            imageData == nil ? "选择照片" : "重新选择照片",
+                            hasImage ? "重新选择照片" : "选择照片",
                             systemImage: "photo"
                         )
                     }
