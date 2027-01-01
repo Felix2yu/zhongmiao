@@ -79,9 +79,9 @@ public struct IntegrationDefinition: Identifiable, Hashable, Sendable, Codable {
     public var serviceID: String
     public var priority: Priority
     public var authKind: AuthKind
-    /// 服务端不校验时令牌可以留空（如牵丝、幕间、蜂巢、ntfy）。
+    /// 服务端不校验时令牌可以留空（如牵丝、幕间、蜂巢）。
     public var credentialOptional: Bool
-    /// API 前缀，例如 `/api`、`/api/v1`；ntfy 与月汐为空。
+    /// API 前缀，例如 `/api`、`/api/v1`；月汐为空。
     public var basePath: String
     public var capabilities: [IntegrationCapability]
     public var summary: String
@@ -297,11 +297,10 @@ public enum IntegrationCatalog {
             supportsReminders: false
         ),
         IntegrationDefinition(
-            serviceID: "ntfy",
+            serviceID: "chuanyan",
             priority: .p1,
             authKind: .bearerToken,
-            credentialOptional: true,
-            basePath: "",
+            basePath: "/api/v1",
             capabilities: [
                 IntegrationCapability("主题"),
                 IntegrationCapability("消息时间线"),
@@ -313,7 +312,7 @@ public enum IntegrationCatalog {
                 IntegrationCapability("发布消息", isWrite: true)
             ],
             summary: "主题与消息浏览、详情、优先级筛选、批量已读与发布",
-            webOnlyNote: "账户/ACL、Web Push 仍在网页版。",
+            webOnlyNote: "令牌管理、转发规则与投递记录、保留策略仍在网页版。",
             supportsReminders: false
         ),
         IntegrationDefinition(
@@ -410,6 +409,16 @@ public enum IntegrationCatalog {
             capabilities: [],
             summary: "图片切割工具",
             webOnlyNote: "核心是交互式切图且没有持久数据，保留网页版。"
+        ),
+        IntegrationDefinition(
+            serviceID: "fengyue",
+            priority: .web,
+            authKind: .bearerToken,
+            credentialOptional: true,
+            basePath: "/api",
+            capabilities: [],
+            summary: "影片元数据刮削与整理",
+            webOnlyNote: "暂未提供原生界面，保留网页版。"
         )
     ]
 

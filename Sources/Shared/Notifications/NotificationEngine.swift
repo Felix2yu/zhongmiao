@@ -7,10 +7,10 @@ struct SyncTarget: Sendable, Hashable {
     var serviceName: String
     var baseURL: URL
     var feedPath: String?
-    var ntfyTopic: String?
-    var ntfyBaseURL: URL?
-    /// ntfy 访问令牌（服务端开了访问控制时必需）。
-    var ntfyToken: String
+    var chuanyanTopic: String?
+    var chuanyanBaseURL: URL?
+    /// 传言访问令牌（中枢接口必需）。
+    var chuanyanToken: String
     var relayURL: URL?
     var relaySecret: String
 }
@@ -23,7 +23,7 @@ struct SyncReport: Sendable {
     /// 首次同步时静默回填的历史条数：进收件箱，但不弹系统通知。
     var backfilled = 0
     var delivered = 0
-    /// 服务端广播的「已读」事件落到本地的条数。
+    /// 服务端已读状态落到本地的条数。
     var readSynced = 0
     var failures: [String: String] = [:]
     var skippedForPermission = false
@@ -139,17 +139,17 @@ actor NotificationEngine {
                     )
                 }
 
-                // 2) ntfy 主题（poll 模式，天然支持断线补发）
-                if let poll = result.ntfy, let since = result.plan.ntfySince {
+                // 2) 传言主题（按游标时间 since_time 补拉，天然支持断线补发）
+                if let poll = result.chuanyan, let since = result.plan.chuanyanSince {
                     report.fetched += poll.items.count
-                    mergeAndTrack(poll.items, firstSync: result.plan.ntfyIsFirst, now: now, report: &report)
-                    // 服务端广播的「已读」：别处读过的消息，这里也标成已读。
+                    mergeAndTrack(poll.items, firstSync: result.plan.chuanyanIsFirst, now: now, report: &report)
+                    // 别处已读的消息，这里也标成已读。
                     report.readSynced += ledger.markRead(
-                        ntfyTargets: poll.clearedTargets,
+                        chuanyanTargets: poll.clearedTargets,
                         serviceID: target.serviceID
                     )
                     advanceCursor(
-                        key: "\(target.serviceID)|ntfy",
+                        key: "\(target.serviceID)|chuanyan",
                         newestAt: poll.newestAt,
                         since: since,
                         now: now
@@ -282,9 +282,9 @@ actor NotificationEngine {
         let feedPath: String?
         let feedSince: Date?
         let feedIsFirst: Bool
-        let ntfyTopic: String?
-        let ntfySince: Date?
-        let ntfyIsFirst: Bool
+        let chuanyanTopic: String?
+        let chuanyanSince: Date?
+        let chuanyanIsFirst: Bool
         let relaySince: Date?
         let relayIsFirst: Bool
     }
@@ -293,7 +293,7 @@ actor NotificationEngine {
     private struct TargetFetch: Sendable {
         let plan: PlannedTarget
         var feed: [NotificationItem]?
-        var ntfy: FeedClients.NtfyPollResult?
+        var chuanyan: FeedClients.ChuanyanPollResult?
         var relay: [NotificationItem]?
         /// 返回满页说明可能还有下一页，首次回填要继续保持静默。
         var feedMayHaveMore = false
@@ -307,12 +307,12 @@ actor NotificationEngine {
         now: Date
     ) -> PlannedTarget {
         let feedPath = target.feedPath?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let topic = target.ntfyTopic?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let topic = target.chuanyanTopic?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasFeed = !(feedPath ?? "").isEmpty
         let hasTopic = !(topic ?? "").isEmpty
 
         let feedKey = "\(target.serviceID)|feed"
-        let ntfyKey = "\(target.serviceID)|ntfy"
+        let chuanyanKey = "\(target.serviceID)|chuanyan"
         let relayKey = "\(target.serviceID)|relay"
 
         return PlannedTarget(
@@ -320,9 +320,11 @@ actor NotificationEngine {
             feedPath: hasFeed ? feedPath : nil,
             feedSince: hasFeed ? ledger.fetchSince(serviceID: feedKey, lookback: lookback, now: now) : nil,
             feedIsFirst: hasFeed && (ledger.isBackfilling(feedKey) || !ledger.hasCursor(for: feedKey)),
-            ntfyTopic: hasTopic ? topic : nil,
-            ntfySince: hasTopic ? ledger.fetchSince(serviceID: ntfyKey, lookback: lookback, now: now) : nil,
-            ntfyIsFirst: hasTopic && !ledger.hasCursor(for: ntfyKey),
+            chuanyanTopic: hasTopic ? topic : nil,
+            chuanyanSince: hasTopic
+                ? ledger.fetchSince(serviceID: chuanyanKey, lookback: lookback, now: now)
+                : nil,
+            chuanyanIsFirst: hasTopic && !ledger.hasCursor(for: chuanyanKey),
             relaySince: target.relayURL != nil ? ledger.fetchSince(serviceID: relayKey, lookback: lookback, now: now) : nil,
             relayIsFirst: target.relayURL != nil
                 && (ledger.isBackfilling(relayKey) || !ledger.hasCursor(for: relayKey))
@@ -366,19 +368,19 @@ actor NotificationEngine {
             }
         }
 
-        if let topic = plan.ntfyTopic,
-           let since = plan.ntfySince,
-           let base = plan.target.ntfyBaseURL {
+        if let topic = plan.chuanyanTopic,
+           let since = plan.chuanyanSince,
+           let base = plan.target.chuanyanBaseURL {
             do {
-                result.ntfy = try await feeds.fetchNtfy(
+                result.chuanyan = try await feeds.fetchChuanyan(
                     base: base,
                     topic: topic,
                     serviceID: plan.target.serviceID,
                     since: since,
-                    token: plan.target.ntfyToken
+                    token: plan.target.chuanyanToken
                 )
             } catch {
-                result.failures["\(plan.target.serviceName) ntfy"] = describe(error)
+                result.failures["\(plan.target.serviceName) 传言"] = describe(error)
             }
         }
 
@@ -426,8 +428,8 @@ actor NotificationEngine {
 
     /// 游标推进：取本批最新事件时间与请求起点中较大者，绝不超过当前时间。
     ///
-    /// ntfy 通道传的是「本批消息（含动作事件）的最新时间」——只收到一条已读广播时，
-    /// 游标同样要往前走，否则每次同步都会把同一条广播重复拉回来。
+    /// 传言通道传的是「本批消息的最新时间」——即使没有可投递消息，
+    /// 游标同样要往前走，否则每次同步都会把同一段历史重复拉回来。
     private func advanceCursor(key: String, newestAt: Date?, since: Date, now: Date) {
         let candidate = min(max(newestAt ?? now, since.addingTimeInterval(1)), now)
         ledger.advanceCursor(serviceID: key, to: candidate)

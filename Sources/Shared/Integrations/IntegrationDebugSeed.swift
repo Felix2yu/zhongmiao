@@ -34,7 +34,7 @@ enum IntegrationDebugSeed {
             "yuexi": 18087,
             "mujian": 18088,
             "liuxia": 18089,
-            "ntfy": 18090,
+            "chuanyan": 18090,
             "qbhive": 18091,
             "bili-history": 18092,
             "chaxin": 18093
@@ -113,7 +113,7 @@ enum IntegrationDebugSeed {
         if let token = env["ZM_MUJIAN_TOKEN"], !token.isEmpty {
             try? keychain.write(Data(token.utf8), account: "legacy.mujian")
         }
-        if let token = env["ZM_NTFY_TOKEN"], !token.isEmpty {
+        if let token = env["ZM_CHUANYAN_TOKEN"] ?? env["ZM_NTFY_TOKEN"], !token.isEmpty {
             try? keychain.write(Data(token.utf8), account: "legacy.ntfy")
         }
     }

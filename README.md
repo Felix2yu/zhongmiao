@@ -12,23 +12,23 @@
 
 | 能力 | 实现方式 |
 | :-- | :-- |
-| 14 个应用的统一入口 | 服务网格 + 分类 + 搜索，每张卡片显示离线能力与未读数；能力标签可在设置里一键隐藏 |
+| 15 个应用的统一入口 | 服务网格 + 分类 + 搜索，每张卡片显示离线能力与未读数；能力标签可在设置里一键隐藏 |
 | 原生接入 12 个应用 | 走各应用已有 HTTP API，原生界面直接看数据、记账、完成任务，不依赖网页加载 |
 | 内嵌承载，功能可用 | WKWebView 持久化数据存储，保留各应用的 Cookie / localStorage / Service Worker 缓存 |
 | 离线可用 | 沿用各应用自己的 `sw.js` 缓存；断网时给原生错误页与重试，恢复网络自动 `reloadFromOrigin` |
 | 站内/站外分流 | 同站（含子域）留在应用内，外链交给系统浏览器，OAuth 域名白名单放行 |
-| 通知不丢 | 页面内 `Notification` 桥接 + ntfy / JSON 流轮询 + APNs 中继，三者共用一份去重账本 |
+| 通知不丢 | 页面内 `Notification` 桥接 + 传言 / JSON 流轮询 + APNs 中继，三者共用一份去重账本 |
 | 原生提醒 | 生日/纪念日、植物养护、今日任务、日记与周期倒计时排成本地通知，不依赖各应用推送 |
 | 凭据集中管理 | 全部 Token 与账号密码存钥匙串（`AfterFirstUnlockThisDeviceOnly`），旧版明文自动迁移，日志不落令牌 |
-| ntfy 主题浏览 | 读服务器 `/v1/topics`，点一下就订阅多个主题，不必进 ntfy 网页版 |
+| 传言主题浏览 | 读服务器 `/api/v1/hub/topics`，点一下就订阅多个主题，不必进传言网页版 |
 | 已读状态同步 | 收服务端 `message_clear` 广播（别处读过这边也变已读），本地标已读再经 `/read` 推回服务端 |
 | 断线补发 | 每条通知带游标与去重键；离线排队，重连/回前台/授权后原地补投 |
-| 服务诊断 | 并发探测 14 个服务的可达性，给出需登录/证书/解析失败等具体原因；入口在「设置 → 诊断」 |
+| 服务诊断 | 并发探测 15 个服务的可达性，给出需登录/证书/解析失败等具体原因；入口在「设置 → 诊断」 |
 | 下载与分享 | 非 HTML 响应自动走下载，落到「下载」目录；工具栏系统分享 |
 
 原生接入的能力矩阵、数据流与降级规则见 [docs/INTEGRATIONS.md](./docs/INTEGRATIONS.md)：
 3 个 P0（货殖记账、牵丝提醒、青野养护）读写皆有，6 个 P1 看板加少量可逆操作，
-3 个 P2 只读，whoami 与图切按设计保留网页版。
+3 个 P2 只读，whoami、图切与风月按设计保留网页版。
 
 ## 快速开始
 
@@ -42,7 +42,7 @@ open Zhongmiao.xcodeproj
 命令行验证：
 
 ```bash
-# 1) 核心逻辑单测（204 个用例，不需要模拟器）
+# 1) 核心逻辑单测（208 个用例，不需要模拟器）
 cd Packages/ZhongmiaoCore && swift test
 
 # 2) 双端编译
@@ -89,11 +89,11 @@ project.yml                      XcodeGen 工程定义（iOS + macOS 双 target 
 Packages/ZhongmiaoCore/          纯 Foundation 核心包：注册表、账本、去重、协议解析、退避、接入纯逻辑
   Sources/ZhongmiaoCore/
     Integration/                 接入矩阵、分流规则、信封、提醒预算、时间解析、记账草稿
-  Tests/ZhongmiaoCoreTests/      204 个用例
+  Tests/ZhongmiaoCoreTests/      208 个用例
 deploy/
   catalog.json                   注册表导出（由 zm-catalog 生成）
   nginx/gen_nginx.py             从注册表生成 Nginx 反代配置
-  nginx/zhongmiao.conf           生成产物（14 个 server 块 + 可选中继）
+  nginx/zhongmiao.conf           生成产物（15 个 server 块 + 可选中继）
   README.md                      Docker + Nginx + HTTPS 部署流程与常见坑
 Sources/
   Shared/App/                    入口、RootView、AppModel、设计系统、设置模型
@@ -118,7 +118,7 @@ docs/                            架构、通知契约、服务注册表、原�
 
 **2. 通知在 iOS 上必须由原生接管。**
 WKWebView 不支持 Web Push，`ServiceWorkerRegistration.showNotification` 也不会进系统通知中心。
-于是注入脚本把页面里的 `Notification` 与 `showNotification` 拦下来交给原生；再叠加 ntfy 轮询与 APNs 中继，
+于是注入脚本把页面里的 `Notification` 与 `showNotification` 拦下来交给原生；再叠加传言轮询与 APNs 中继，
 三条通道最终写进同一份账本，按去重键合并、按游标补发。
 
 **3. 地址只写一份，反代从注册表生成。**

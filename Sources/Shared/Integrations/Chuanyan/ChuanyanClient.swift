@@ -1,0 +1,131 @@
+import Foundation
+import ZhongmiaoCore
+
+/// 传言的消费端客户端（中枢接口：`/api/v1/hub/*` 与批量已读）。
+///
+/// 接口契约见传言仓库 `docs/protocol.md`：响应统一包在 `{"data": ...}` 里，
+/// 失败返回 `{"error": {"code": "...", "message": "..."}}`。
+struct ChuanyanClient: Sendable {
+
+    private let http: IntegrationHTTP
+
+    private struct TopicPage: Decodable {
+        var topics: [ChuanyanTopicInfo]
+    }
+
+    private struct SearchPage: Decodable {
+        var messages: [ChuanyanMessage]
+    }
+
+    private struct BatchReadBody: Encodable {
+        let ids: [String]
+        let action: String
+    }
+
+    private struct PublishBody: Encodable {
+        let title: String
+        let message: String
+        let priority: Int?
+    }
+
+    init(baseURL: URL, token: String?) {
+        self.http = IntegrationHTTP(baseURL: baseURL, basePath: "/api/v1", token: token)
+    }
+
+    /// 令牌主题范围内的主题名列表。
+    func topics() async throws -> [String] {
+        let data = try await http.data("/hub/topics")
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        do {
+            let page = try JSONDecoder().decode(TopicPage.self, from: payload)
+            var seen = Set<String>()
+            return page.topics.compactMap { ChuanyanTopic.normalized($0.name) }
+                .filter { seen.insert($0).inserted }
+        } catch {
+            throw IntegrationAPIError.decoding("传言主题：\(error.localizedDescription)")
+        }
+    }
+
+    /// 最近 7 天的消息（自动翻页，最多 10 页）。
+    func messages(topic: String) async throws -> [ChuanyanMessage] {
+        let since = ChuanyanTime.sinceParameter(Date().addingTimeInterval(-7 * 24 * 60 * 60))
+        var collected: [ChuanyanMessage] = []
+        var after = 0
+        for _ in 0..<10 {
+            let data = try await http.data(
+                "/hub/topics/\(topic)/messages",
+                query: [
+                    URLQueryItem(name: "since_time", value: since),
+                    URLQueryItem(name: "after", value: String(after)),
+                    URLQueryItem(name: "limit", value: "200")
+                ]
+            )
+            let payload = try IntegrationEnvelope.unwrapCode(data)
+            let page: ChuanyanMessagePage
+            do {
+                page = try JSONDecoder().decode(ChuanyanMessagePage.self, from: payload)
+            } catch {
+                throw IntegrationAPIError.decoding("传言消息：\(error.localizedDescription)")
+            }
+            collected.append(contentsOf: page.messages)
+            let next = page.next ?? 0
+            if page.messages.count < 200 || next <= after { break }
+            after = next
+        }
+        return collected.filter(\.isDeliverable)
+    }
+
+    func search(query: String) async throws -> [ChuanyanMessage] {
+        let data = try await http.data(
+            "/hub/messages",
+            query: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "limit", value: "50")
+            ]
+        )
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        do {
+            return try JSONDecoder().decode(SearchPage.self, from: payload).messages.filter(\.isDeliverable)
+        } catch {
+            throw IntegrationAPIError.decoding("传言搜索：\(error.localizedDescription)")
+        }
+    }
+
+    /// 批量标记已读：`POST /api/v1/messages/batch`，单次最多 200 个 id。
+    func markRead(ids: [String]) async throws {
+        let valid = ChuanyanActionID.chunks(ids).flatMap { $0 }
+        guard !valid.isEmpty else { return }
+        var pending = valid
+        while !pending.isEmpty {
+            let chunk = Array(pending.prefix(ChuanyanActionID.maxIDsPerRequest))
+            pending.removeFirst(chunk.count)
+            let body = try JSONEncoder().encode(BatchReadBody(ids: chunk, action: "read"))
+            _ = try await http.data("/messages/batch", method: "POST", body: body)
+        }
+    }
+
+    func delete(topic: String, id: String) async throws {
+        try await http.send("/hub/topics/\(topic)/messages/\(id)", method: "DELETE")
+    }
+
+    /// 发布一条消息：`POST /api/v1/hub/topics/{topic}/messages`。
+    func publish(
+        topic: String,
+        message: String,
+        title: String?,
+        priority: Int?
+    ) async throws {
+        let body = try JSONEncoder().encode(
+            PublishBody(
+                title: title ?? "",
+                message: message,
+                priority: priority
+            )
+        )
+        _ = try await http.data(
+            "/hub/topics/\(topic)/messages",
+            method: "POST",
+            body: body
+        )
+    }
+}

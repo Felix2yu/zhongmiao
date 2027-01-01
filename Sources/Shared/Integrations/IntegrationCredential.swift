@@ -3,7 +3,7 @@ import Foundation
 /// 一个应用的原生凭据。整包作为 JSON 存进 Keychain，不落 UserDefaults。
 struct IntegrationCredential: Codable, Hashable, Sendable {
 
-    /// 共享 Token / API Key（牵丝、幕间、慎始、蜂巢、ntfy）。
+    /// 共享 Token / API Key（牵丝、幕间、慎始、蜂巢、传言）。
     var token: String?
     var username: String?
     var password: String?

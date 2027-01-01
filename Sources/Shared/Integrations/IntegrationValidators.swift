@@ -76,14 +76,14 @@ enum IntegrationValidators {
                 path: "/torrents/stats"
             )
             return credential
-        case "ntfy":
-            let token = credential.token?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let http = IntegrationHTTP(baseURL: baseURL, basePath: "", token: token)
-            if (token ?? "").isEmpty {
-                _ = try await http.data("/v1/topics")
-            } else {
-                _ = try await http.data("/v1/account")
-            }
+        case "chuanyan":
+            // 中枢主题接口需要 subscribe 权限，顺便验证令牌的权限范围。
+            try await checkToken(
+                baseURL: baseURL,
+                basePath: definition.basePath,
+                token: credential.token,
+                path: "/hub/topics"
+            )
             return credential
         case "yuexi":
             return try await validateYuexi(baseURL: baseURL, credential: credential)
@@ -98,6 +98,14 @@ enum IntegrationValidators {
         case "tuqie":
             let http = IntegrationHTTP(baseURL: baseURL, basePath: "")
             _ = try await http.data("/api/health")
+            return credential
+        case "fengyue":
+            try await checkToken(
+                baseURL: baseURL,
+                basePath: definition.basePath,
+                token: credential.token,
+                path: "/stats"
+            )
             return credential
         default:
             throw IntegrationAPIError.notConfigured

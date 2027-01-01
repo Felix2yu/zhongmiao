@@ -93,10 +93,10 @@ struct NotificationLedgerTests {
     func fetchSinceFallsBackToLookback() {
         var ledger = NotificationLedger()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
-        #expect(ledger.fetchSince(serviceID: "ntfy", now: now) == now.addingTimeInterval(-86_400))
+        #expect(ledger.fetchSince(serviceID: "chuanyan", now: now) == now.addingTimeInterval(-86_400))
 
-        ledger.advanceCursor(serviceID: "ntfy", to: now)
-        #expect(ledger.fetchSince(serviceID: "ntfy", now: now) == now)
+        ledger.advanceCursor(serviceID: "chuanyan", to: now)
+        #expect(ledger.fetchSince(serviceID: "chuanyan", now: now) == now)
     }
 
     @Test("能区分首次同步与已有游标")
@@ -138,18 +138,18 @@ struct NotificationLedgerTests {
     @Test("已读与清理")
     func readAndRemove() {
         var ledger = NotificationLedger()
-        ledger.merge([item("a"), item("b", service: "ntfy")])
-        ledger.advanceCursor(serviceID: "ntfy|ntfy", to: Date(timeIntervalSince1970: 1_700_000_000))
-        ledger.setBackfilling("ntfy|ntfy", true)
+        ledger.merge([item("a"), item("b", service: "chuanyan")])
+        ledger.advanceCursor(serviceID: "chuanyan|chuanyan", to: Date(timeIntervalSince1970: 1_700_000_000))
+        ledger.setBackfilling("chuanyan|chuanyan", true)
         ledger.markRead(id: "a")
         #expect(ledger.unreadCount == 1)
         ledger.markAllRead()
         #expect(ledger.unreadCount == 0)
 
-        ledger.remove(serviceID: "ntfy")
+        ledger.remove(serviceID: "chuanyan")
         #expect(ledger.items.count == 1)
-        #expect(!ledger.hasCursor(for: "ntfy|ntfy"))
-        #expect(!ledger.isBackfilling("ntfy|ntfy"))
+        #expect(!ledger.hasCursor(for: "chuanyan|chuanyan"))
+        #expect(!ledger.isBackfilling("chuanyan|chuanyan"))
         ledger.remove()
         #expect(ledger.items.isEmpty)
         #expect(ledger.cursors.isEmpty)

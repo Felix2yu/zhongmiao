@@ -85,7 +85,7 @@ struct DiagnosticsView: View {
                     symbol: "externaldrive.badge.questionmark"
                 )
                 bullet(
-                    "通知依赖各自的通知流或 ntfy 主题。没有配置通道的服务只会转发页面内的提醒。",
+                    "通知依赖各自的通知流或传言主题。没有配置通道的服务只会转发页面内的提醒。",
                     symbol: "bell.slash"
                 )
             }
@@ -220,7 +220,7 @@ struct DiagnosticsView: View {
 
                 MacSettingsStackRow {
                     Label {
-                        Text("通知依赖各自的通知流或 ntfy 主题。没有配置通道的服务只会转发页面内的提醒。")
+                        Text("通知依赖各自的通知流或传言主题。没有配置通道的服务只会转发页面内的提醒。")
                             .zmFont(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

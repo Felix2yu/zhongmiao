@@ -9,8 +9,8 @@ struct ServiceCatalogTests {
     @Test("注册表自身合法且 id 唯一")
     func catalogIsValid() {
         #expect(ServiceCatalog.validate().isEmpty)
-        #expect(ServiceCatalog.all.count == 14)
-        #expect(Set(ServiceCatalog.all.map(\.id)).count == 14)
+        #expect(ServiceCatalog.all.count == 15)
+        #expect(Set(ServiceCatalog.all.map(\.id)).count == 15)
     }
 
     @Test("分组覆盖全部分类且不丢服务")
@@ -125,11 +125,11 @@ struct ServiceCatalogTests {
 
     @Test("地址清洗：去掉协议与路径、保留端口")
     func sanitizesHostInput() throws {
-        let service = try #require(ServiceCatalog.service(id: "ntfy"))
-        let settings = AddressSettings(mode: .port, lanHost: " http://192.168.1.10:8080/ntfy ")
+        let service = try #require(ServiceCatalog.service(id: "chuanyan"))
+        let settings = AddressSettings(mode: .port, lanHost: " http://192.168.1.10:8080/chuanyan ")
         let url = try #require(ServiceURLResolver.url(for: service, settings: settings))
         #expect(url.host == "192.168.1.10")
-        #expect(url.port == 80)
+        #expect(url.port == 8090)
     }
 
     @Test("空域名回退为不可解析")

@@ -11,7 +11,7 @@ struct IntegrationCatalogTests {
         #expect(IntegrationCatalog.validate().isEmpty)
         #expect(IntegrationCatalog.all.count == ServiceCatalog.all.count)
         #expect(Set(IntegrationCatalog.all.map(\.serviceID)) == Set(ServiceCatalog.all.map(\.id)))
-        #expect(IntegrationCatalog.all.filter { $0.priority == .web }.count == 2)
+        #expect(IntegrationCatalog.all.filter { $0.priority == .web }.count == 3)
     }
 
     @Test("优先级分组完整")
@@ -38,6 +38,12 @@ struct IntegrationCatalogTests {
         #expect(qingye.priority == .p0)
         #expect(qingye.authKind == .none)
         #expect(qingye.supportsReminders)
+
+        let fengyue = try #require(IntegrationCatalog.definition(for: "fengyue"))
+        #expect(fengyue.priority == .web)
+        #expect(fengyue.authKind == .bearerToken)
+        #expect(fengyue.credentialOptional)
+        #expect(fengyue.basePath == "/api")
     }
 
     @Test("保留网页版的应用不声明原生能力")

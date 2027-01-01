@@ -102,12 +102,12 @@ def render_service(service: dict, domain: str, mode: str, cert: str, key: str) -
 
     # 用字典拼装，保证同一指令只出现一次（nginx 对重复指令直接报错）。
     settings: dict[str, str] = {
-        "proxy_read_timeout": "3600s" if service["id"] == "ntfy" else "300s",
+        "proxy_read_timeout": "3600s" if service["id"] == "chuanyan" else "300s",
         "proxy_send_timeout": "300s",
         "proxy_request_buffering": "off",
     }
-    if service["id"] == "ntfy":
-        # ntfy 有长连接（SSE / WebSocket）场景，关掉缓冲与缓存。
+    if service["id"] == "chuanyan":
+        # 传言有长连接（SSE）场景，关掉缓冲与缓存。
         settings["proxy_buffering"] = "off"
         settings["proxy_cache"] = "off"
 

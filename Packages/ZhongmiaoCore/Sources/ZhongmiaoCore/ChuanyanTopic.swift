@@ -1,19 +1,22 @@
 import Foundation
 
-/// 独立 ntfy 订阅的主题标识。
+/// 独立传言订阅的主题标识。
 ///
-/// 众妙既能给每个应用配一个主题，也允许在「ntfy 主题」里单独订阅服务器上的主题。
-/// 后者没有对应的应用 id，于是用 `ntfy:<topic>` 作为伪服务 id：
+/// 众妙既能给每个应用配一个主题，也允许在「传言主题」里单独订阅服务器上的主题。
+/// 后者没有对应的应用 id，于是用 `chuanyan:<topic>` 作为伪服务 id：
 ///
 /// - 游标按服务 id 分开，多个主题互不干扰；
 /// - 去重键天然带主题前缀，两个主题里同 id 的消息不会互相吞掉；
-/// - 收件箱据此把来源显示成主题名，而不是笼统的「ntfy」。
-public enum NtfyTopic {
+/// - 收件箱据此把来源显示成主题名，而不是笼统的「传言」。
+public enum ChuanyanTopic {
 
-    /// 伪服务 id 前缀。用 `:` 是因为 ntfy 主题名不允许该字符，不会歧义。
-    public static let servicePrefix = "ntfy:"
+    /// 伪服务 id 前缀。用 `:` 是因为传言主题名不允许该字符，不会歧义。
+    public static let servicePrefix = "chuanyan:"
 
-    /// ntfy 服务端限制：1–64 位，只允许字母、数字、`-`、`_`。
+    /// 旧版（ntfy 时代）留下的伪服务前缀，仅用于读取旧账本条目与旧订阅。
+    public static let legacyServicePrefix = "ntfy:"
+
+    /// 传言主题名限制：1–64 位，只允许字母、数字、`-`、`_`。
     public static let maximumLength = 64
 
     public static func serviceID(for topic: String) -> String {
@@ -22,9 +25,11 @@ public enum NtfyTopic {
 
     /// 从伪服务 id 取回主题名；普通服务 id 返回 nil。
     public static func topic(fromServiceID id: String) -> String? {
-        guard id.hasPrefix(servicePrefix) else { return nil }
-        let topic = String(id.dropFirst(servicePrefix.count))
-        return topic.isEmpty ? nil : topic
+        for prefix in [servicePrefix, legacyServicePrefix] where id.hasPrefix(prefix) {
+            let topic = String(id.dropFirst(prefix.count))
+            return topic.isEmpty ? nil : topic
+        }
+        return nil
     }
 
     public static func isStandaloneServiceID(_ id: String) -> Bool {

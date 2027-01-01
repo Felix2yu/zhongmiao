@@ -60,6 +60,18 @@
     "summary" : "图片切割与导出"
   },
   {
+    "category" : "media",
+    "container" : "fengyue",
+    "id" : "fengyue",
+    "kind" : "pwa",
+    "name" : "风月",
+    "offline" : true,
+    "path" : "/",
+    "port" : 8787,
+    "subdomain" : "fengyue",
+    "summary" : "影片元数据刮削与整理"
+  },
+  {
     "category" : "finance",
     "container" : "huozhi",
     "id" : "huozhi",
@@ -133,15 +145,15 @@
   },
   {
     "category" : "infrastructure",
-    "container" : "ntfy",
-    "id" : "ntfy",
+    "container" : "chuanyan",
+    "id" : "chuanyan",
     "kind" : "pwa",
-    "name" : "ntfy",
+    "name" : "传言",
     "offline" : true,
     "path" : "/",
-    "port" : 80,
-    "subdomain" : "ntfy",
-    "summary" : "自托管推送与告警"
+    "port" : 8090,
+    "subdomain" : "chuanyan",
+    "summary" : "个人通知与消息桥"
   },
   {
     "category" : "infrastructure",

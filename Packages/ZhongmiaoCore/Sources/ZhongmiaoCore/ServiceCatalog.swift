@@ -73,6 +73,17 @@ public enum ServiceCatalog {
             container: "tuqie"
         ),
         ServiceDefinition(
+            id: "fengyue",
+            name: "风月",
+            summary: "影片元数据刮削与整理",
+            symbol: "film",
+            tint: "C0577A",
+            category: .media,
+            kind: .pwa,
+            defaultPort: 8787,
+            container: "fengyue"
+        ),
+        ServiceDefinition(
             id: "huozhi",
             name: "货殖",
             summary: "记账与资产概览",
@@ -139,15 +150,15 @@ public enum ServiceCatalog {
             container: "yuexi"
         ),
         ServiceDefinition(
-            id: "ntfy",
-            name: "ntfy",
-            summary: "自托管推送与告警",
+            id: "chuanyan",
+            name: "传言",
+            summary: "个人通知与消息桥",
             symbol: "bell.badge",
             tint: "2A9D8F",
             category: .infrastructure,
             kind: .pwa,
-            defaultPort: 80,
-            container: "ntfy",
+            defaultPort: 8090,
+            container: "chuanyan",
             notificationsEnabledByDefault: true
         ),
         ServiceDefinition(

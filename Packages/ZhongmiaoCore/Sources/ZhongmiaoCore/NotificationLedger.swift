@@ -3,7 +3,7 @@ import Foundation
 /// 通知收件箱 + 游标账本。
 ///
 /// 设计要点：
-/// 1. **幂等合并**：同一事件重复到达（APNs 重投、ntfy 重放、补发扫描）只入库一次。
+/// 1. **幂等合并**：同一事件重复到达（APNs 重投、传言重放、补发扫描）只入库一次。
 /// 2. **游标单调前进**：`since` 只会变大，避免断线重连后反复拉取历史。
 /// 3. **容量有界**：超出上限时优先淘汰"已读且最旧"的记录，未读优先保留。
 ///
@@ -115,20 +115,18 @@ public struct NotificationLedger: Codable, Sendable {
         }
     }
 
-    /// 把服务端广播的「已读」事件落到本地。
+    /// 把服务端已读状态落到本地（例如刷新时发现某些消息已在别处读过）。
     ///
-    /// 服务端把目标消息的 id 写进动作消息的 `sequence_id`；普通消息的 `sequence_id`
-    /// 与消息 id 相同、JSON 里被省略，因此匹配时消息 id 也要认（见
-    /// `NotificationItem.matchesNtfyTarget`）。
+    /// 目标按消息 id 或序列 id 匹配（见 `NotificationItem.matchesChuanyanTarget`）。
     /// - Returns: 本次真正从未读翻成已读的条数。
     @discardableResult
-    public mutating func markRead(ntfyTargets: [String], serviceID: String) -> Int {
-        guard !ntfyTargets.isEmpty else { return 0 }
-        let targets = Set(ntfyTargets)
+    public mutating func markRead(chuanyanTargets: [String], serviceID: String) -> Int {
+        guard !chuanyanTargets.isEmpty else { return 0 }
+        let targets = Set(chuanyanTargets)
         var changed = 0
         for index in items.indices {
             guard items[index].serviceID == serviceID, !items[index].isRead else { continue }
-            guard items[index].matchesNtfyTarget(targets) else { continue }
+            guard items[index].matchesChuanyanTarget(targets) else { continue }
             items[index].isRead = true
             changed += 1
         }

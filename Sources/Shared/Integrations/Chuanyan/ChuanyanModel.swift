@@ -2,15 +2,15 @@ import Foundation
 import Observation
 import ZhongmiaoCore
 
-struct NtfySnapshot: Codable, Sendable {
+struct ChuanyanSnapshot: Codable, Sendable {
     var topics: [String]
     var selectedTopic: String?
-    var messages: [NtfyMessage]
+    var messages: [ChuanyanMessage]
 }
 
 @MainActor
 @Observable
-final class NtfyModel {
+final class ChuanyanModel {
 
     enum PriorityFilter: String, CaseIterable, Identifiable {
         case all
@@ -42,8 +42,8 @@ final class NtfyModel {
 
     private(set) var topics: [String] = []
     private(set) var selectedTopic: String?
-    private(set) var messages: [NtfyMessage] = []
-    private(set) var searchResults: [NtfyMessage] = []
+    private(set) var messages: [ChuanyanMessage] = []
+    private(set) var searchResults: [ChuanyanMessage] = []
     private(set) var lastUpdated: Date?
     private(set) var isLoading = false
     private(set) var error: String?
@@ -60,13 +60,13 @@ final class NtfyModel {
         self.center = center
     }
 
-    private var client: NtfyClient {
-        NtfyClient(baseURL: baseURL, token: center.credential(for: "ntfy")?.bearer)
+    private var client: ChuanyanClient {
+        ChuanyanClient(baseURL: baseURL, token: center.credential(for: "chuanyan")?.bearer)
     }
 
     func loadCache() async {
         guard topics.isEmpty else { return }
-        if let cached = await center.cache.load(NtfySnapshot.self, serviceID: "ntfy") {
+        if let cached = await center.cache.load(ChuanyanSnapshot.self, serviceID: "chuanyan") {
             topics = cached.payload.topics
             selectedTopic = cached.payload.selectedTopic
             messages = cached.payload.messages
@@ -80,12 +80,12 @@ final class NtfyModel {
     }
 
     func present(_ target: NativeTarget?) async {
-        guard let target, target.kind.hasPrefix("ntfy-") else {
+        guard let target, target.kind.hasPrefix("chuanyan-") else {
             await refreshIfNeeded()
             return
         }
         let parts = target.identifier.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
-        guard let rawTopic = parts.first, let topic = NtfyTopic.normalized(String(rawTopic)) else { return }
+        guard let rawTopic = parts.first, let topic = ChuanyanTopic.normalized(String(rawTopic)) else { return }
         let messageID = parts.count > 1 ? String(parts[1]) : nil
 
         if selectedTopic == topic,
@@ -121,11 +121,11 @@ final class NtfyModel {
                 messages = []
             }
             lastUpdated = .now
-            center.markValid(serviceID: "ntfy")
+            center.markValid(serviceID: "chuanyan")
             await saveCache()
         } catch {
             self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
-            center.reportError(error, for: "ntfy")
+            center.reportError(error, for: "chuanyan")
         }
         isLoading = false
     }
@@ -146,11 +146,11 @@ final class NtfyModel {
         do {
             messages = try await client.messages(topic: topic)
             lastUpdated = .now
-            center.markValid(serviceID: "ntfy")
+            center.markValid(serviceID: "chuanyan")
             await saveCache()
         } catch {
             self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
-            center.reportError(error, for: "ntfy")
+            center.reportError(error, for: "chuanyan")
         }
         isLoading = false
     }
@@ -172,7 +172,7 @@ final class NtfyModel {
         }
     }
 
-    var visibleMessages: [NtfyMessage] {
+    var visibleMessages: [ChuanyanMessage] {
         let source = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? messages : searchResults
         let filtered = source.filter { message in
             guard let minimum = priorityFilter.minimum else { return true }
@@ -187,17 +187,16 @@ final class NtfyModel {
         .map(\.element)
     }
 
-    func toggleSelection(_ message: NtfyMessage) {
-        guard let id = message.id else { return }
-        if selectedIDs.contains(id) {
-            selectedIDs.remove(id)
+    func toggleSelection(_ message: ChuanyanMessage) {
+        if selectedIDs.contains(message.id) {
+            selectedIDs.remove(message.id)
         } else {
-            selectedIDs.insert(id)
+            selectedIDs.insert(message.id)
         }
     }
 
     func selectAllVisible() {
-        selectedIDs = Set(visibleMessages.compactMap(\.id))
+        selectedIDs = Set(visibleMessages.map(\.id))
     }
 
     func clearSelection() {
@@ -205,67 +204,73 @@ final class NtfyModel {
         isSelecting = false
     }
 
-    /// 把选中的消息标记为已读。ntfy 的「已读」等价于从服务端清除。
+    /// 把选中的消息标记为已读。只更新已读状态，不删除消息。
     func markReadSelected() async {
-        guard !selectedIDs.isEmpty, let topic = selectedTopic else { return }
+        guard !selectedIDs.isEmpty else { return }
         let ids = Array(selectedIDs)
         isBatchBusy = true
         defer { isBatchBusy = false }
         do {
-            try await client.markRead(topic: topic, ids: ids)
-            messages.removeAll { selectedIDs.contains($0.id ?? "") }
-            searchResults.removeAll { selectedIDs.contains($0.id ?? "") }
+            try await client.markRead(ids: ids)
+            markLocallyRead(selectedIDs)
             selectedIDs.removeAll()
             await saveCache()
         } catch {
             self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
-            center.reportError(error, for: "ntfy")
+            center.reportError(error, for: "chuanyan")
         }
     }
 
     func deleteSelected() async {
         guard !selectedIDs.isEmpty, let topic = selectedTopic else { return }
-        let targets = visibleMessages.filter { selectedIDs.contains($0.id ?? "") }
+        let targets = visibleMessages.filter { selectedIDs.contains($0.id) }
         isBatchBusy = true
         defer { isBatchBusy = false }
         do {
             for message in targets {
-                guard let id = message.id else { continue }
-                try await client.delete(topic: message.topic ?? topic, id: id)
+                try await client.delete(topic: message.topic ?? topic, id: message.id)
             }
-            messages.removeAll { selectedIDs.contains($0.id ?? "") }
-            searchResults.removeAll { selectedIDs.contains($0.id ?? "") }
+            messages.removeAll { selectedIDs.contains($0.id) }
+            searchResults.removeAll { selectedIDs.contains($0.id) }
             selectedIDs.removeAll()
             await saveCache()
         } catch {
             self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
-            center.reportError(error, for: "ntfy")
+            center.reportError(error, for: "chuanyan")
         }
     }
 
     func markAllRead() async {
         guard let topic = selectedTopic else { return }
-        let ids = messages.compactMap(\.id)
+        let unreadIDs = messages.filter { !$0.isRead }.map(\.id)
+        guard !unreadIDs.isEmpty else { return }
         do {
-            try await client.markRead(topic: topic, ids: ids)
-            messages = []
+            try await client.markRead(ids: unreadIDs)
+            for index in messages.indices {
+                messages[index] = withRead(messages[index], true)
+            }
+            if searchResults.contains(where: { $0.topic == topic }) {
+                for index in searchResults.indices where searchResults[index].topic == topic {
+                    searchResults[index] = withRead(searchResults[index], true)
+                }
+            }
             await saveCache()
         } catch {
             self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
-            center.reportError(error, for: "ntfy")
+            center.reportError(error, for: "chuanyan")
         }
     }
 
-    func delete(_ message: NtfyMessage) async {
-        guard let topic = message.topic ?? selectedTopic, let id = message.id else { return }
+    func delete(_ message: ChuanyanMessage) async {
+        guard let topic = message.topic ?? selectedTopic else { return }
         do {
-            try await client.delete(topic: topic, id: id)
-            messages.removeAll { $0.id == id }
-            searchResults.removeAll { $0.id == id }
+            try await client.delete(topic: topic, id: message.id)
+            messages.removeAll { $0.id == message.id }
+            searchResults.removeAll { $0.id == message.id }
             await saveCache()
         } catch {
             self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
-            center.reportError(error, for: "ntfy")
+            center.reportError(error, for: "chuanyan")
         }
     }
 
@@ -290,17 +295,32 @@ final class NtfyModel {
             return nil
         } catch {
             let text = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
-            center.reportError(error, for: "ntfy")
+            center.reportError(error, for: "chuanyan")
             return text
         }
     }
 
+    private func markLocallyRead(_ ids: Set<String>) {
+        for index in messages.indices where ids.contains(messages[index].id) {
+            messages[index] = withRead(messages[index], true)
+        }
+        for index in searchResults.indices where ids.contains(searchResults[index].id) {
+            searchResults[index] = withRead(searchResults[index], true)
+        }
+    }
+
+    private func withRead(_ message: ChuanyanMessage, _ read: Bool) -> ChuanyanMessage {
+        var copy = message
+        copy.read = read
+        return copy
+    }
+
     private func saveCache() async {
-        let snapshot = NtfySnapshot(
+        let snapshot = ChuanyanSnapshot(
             topics: topics,
             selectedTopic: selectedTopic,
             messages: messages
         )
-        await center.cache.save(snapshot, serviceID: "ntfy")
+        await center.cache.save(snapshot, serviceID: "chuanyan")
     }
 }

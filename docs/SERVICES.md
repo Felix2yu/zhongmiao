@@ -1,6 +1,6 @@
 # 服务注册表
 
-内置 14 个服务，事实来源四份：
+内置 15 个服务，事实来源四份：
 
 1. `~/Git/PWA支持现状审计.md`（PWA 成熟度、图标契约、2026-10-10 整改记录）
 2. 各仓库 `Dockerfile` 的 `EXPOSE` → **容器内部端口**
@@ -16,19 +16,20 @@
 | 拾帧集 | `bili-history` | 影像与媒体 | `bili-history` | 8899 | `bili` | ✅ Workbox |
 | 流霞 | `liuxia` | 影像与媒体 | `liuxia` | 8080 | `liuxia` | ✅ Go 动态生成 SW |
 | 图切 | `tuqie` | 影像与媒体 | `tuqie` | 7423 | `tuqie` | ✅ 手写 `sw.js` |
+| 风月 | `fengyue` | 影像与媒体 | `fengyue` | 8787 | `fengyue` | ✅ Workbox |
 | 货殖 | `huozhi` | 财务 | `huozhi` | 8080 | `huozhi` | ✅ Workbox |
 | 吾身 | `diarum` | 知识与阅读 | `diarum`* | 8090 | `diarum` | ✅ 最规范 PWA |
 | 青野集 | `qingye` | 知识与阅读 | `qingye` | 8081 | `qingye` | ✅ Workbox |
 | 察新 | `chaxin` | 知识与阅读 | `chaxin` | 8080 | `chaxin` | ✅ 整改后补全 manifest + SW |
 | 牵丝 | `qiansi` | 知识与阅读 | `qiansi` | 8080 | `qiansi` | ✅ 整改后引入 `vite-plugin-pwa` |
 | 月汐 | `yuexi` | 生活 | `yuexi`* | 8080 | `yuexi` | ✅ Go 动态生成 SW |
-| ntfy | `ntfy` | 基建与运维 | `ntfy` | 80 | `ntfy` | ✅ 官方 PWA |
+| 传言 | `chuanyan` | 基建与运维 | `chuanyan` | 8090 | `chuanyan` | ✅ `vite-plugin-pwa` |
 | 蜂巢 | `qbhive` | 基建与运维 | `qbhive` | 8088 | `qbhive` | ❌ 明确不做 PWA |
 | whoami | `whoami` | 基建与运维 | `whoami`* | 8080 | `whoami` | ❌ 明确不做 PWA |
 
 \* 仓库里没有 compose 文件，容器名按 id 假定。起名不同就改 `ServiceCatalog` 的 `container:`。
 
-12 个 Web 应用全部达到 PWA 契约，所以「离线」对绝大多数入口可用——前提是 HTTPS，而你的部署正好满足。
+13 个 Web 应用全部达到 PWA 契约，所以「离线」对绝大多数入口可用——前提是 HTTPS，而你的部署正好满足。
 
 ## 原生接入分层
 
@@ -38,9 +39,9 @@
 | 分层 | 应用 |
 | :-- | :-- |
 | P0 深度接入（读写 + 提醒） | 货殖、牵丝、青野集 |
-| P1 原生看板（只读 + 轻写） | 幕间、吾身、慎始、蜂巢、ntfy、月汐 |
+| P1 原生看板（只读 + 轻写） | 幕间、吾身、慎始、蜂巢、传言、月汐 |
 | P2 只读看板 | 拾帧集、察新、流霞 |
-| 保留网页版 | whoami（依赖浏览器 JS/Client Hints）、图切（交互式切图，无持久数据） |
+| 保留网页版 | whoami（依赖浏览器 JS/Client Hints）、图切（交互式切图，无持久数据）、风月（暂未提供原生界面） |
 
 刻意分成两份而不是塞进 `ServiceDefinition`：`zm-catalog` 与 `deploy/nginx/gen_nginx.py` 只消费
 访问属性，加原生界面不该让部署链路跟着动结构。
@@ -108,7 +109,7 @@ ServiceDefinition(
 用户级覆盖存在 `UserDefaults`，不写回代码：
 
 - 自定义地址（完整 URL，粘贴时自动清洗协议/端口/路径）
-- 通知开关、通知流路径、ntfy 主题
+- 通知开关、通知流路径、传言主题
 - 置顶与首页隐藏：置顶只改分组内顺序（同优先级保持注册表顺序），隐藏只从首页撤下卡片，
   不影响通知同步与地址解析；隐藏项在「设置 → 服务与接入」里始终可见，是恢复入口
 - 恢复默认：删除该服务的覆盖项

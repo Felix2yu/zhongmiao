@@ -179,11 +179,11 @@ struct ServiceConfigView: View {
 
                 MacSettingsDivider()
 
-                MacSettingsRow(title: "ntfy 主题", fillsWidth: true) {
-                    TextField("例如 alerts", text: stringBinding(\.ntfyTopic))
+                MacSettingsRow(title: "传言主题", fillsWidth: true) {
+                    TextField("例如 alerts", text: stringBinding(\.chuanyanTopic))
                         .textFieldStyle(.roundedBorder)
                         .multilineTextAlignment(.trailing)
-                        .accessibilityLabel("ntfy 主题")
+                        .accessibilityLabel("传言主题")
                 }
             }
 
@@ -569,8 +569,8 @@ struct ServiceConfigView: View {
     }
 
     private var addressFooter: String {
-        if service.id == "ntfy" {
-            return "留空即按「设置 → 接入方式」解析出 ntfy 子域。填 https://ntfy.你的域名 可单独指定；这一项同时也是 ntfy 主题浏览与通知同步用的服务器地址，原来「ntfy 主题」页里的那一处在 0.9 之后并入这里。"
+        if service.id == "chuanyan" {
+            return "留空即按「设置 → 接入方式」解析出传言子域。填 https://chuanyan.你的域名 可单独指定；这一项同时也是传言主题浏览与通知同步用的服务器地址。"
         }
         return "Nginx + HTTPS 子域名场景下留空即可。只有局域网排障、或该服务被单独映射到别的域名/端口时才需要填，例如 http://192.168.1.10:8787（宿主机映射端口，不是容器内部端口）。"
     }
@@ -665,8 +665,8 @@ struct ServiceConfigView: View {
         switch service.id {
         case "mujian":
             parts.append("这里的访问令牌同时是「演出提醒」拉取幕间数据用的那一份，输入一次即可，不必再单独填写。")
-        case "ntfy":
-            parts.append("服务端启用 auth-file 时必须带令牌；「标记已读」要求令牌对该主题有写权限，否则已读状态只留在本机。")
+        case "chuanyan":
+            parts.append("中枢接口需要有效的应用令牌（至少 subscribe 权限，且令牌主题范围覆盖目标主题）；「标记已读」同样要求 subscribe 权限，否则已读状态只留在本机。")
         default:
             break
         }
@@ -710,7 +710,7 @@ struct ServiceConfigView: View {
             TextField("通知流路径", text: stringBinding(\.feedPath))
                 .zmPlainTextInput()
 
-            TextField("ntfy 主题", text: stringBinding(\.ntfyTopic))
+            TextField("传言主题", text: stringBinding(\.chuanyanTopic))
                 .zmPlainTextInput()
         } header: {
             Text("通知")
@@ -720,9 +720,9 @@ struct ServiceConfigView: View {
     }
 
     private var notificationFooter: String {
-        var text = "通知流路径指向实现 GET <路径>?since=ISO8601&limit=50 的接口。ntfy 主题则直接从自托管 ntfy 拉取，无需改应用代码。两者可只配一个。"
-        if service.id == "ntfy" {
-            text += "\nntfy 自身的主题订阅在「设置 → ntfy 主题」里管理；这里填的是把 ntfy 当作通知来源时的主题名。"
+        var text = "通知流路径指向实现 GET <路径>?since=ISO8601&limit=50 的接口。传言主题则直接从自托管传言按主题拉取，无需改应用代码。两者可只配一个。"
+        if service.id == "chuanyan" {
+            text += "\n传言自身的主题订阅在「设置 → 传言主题」里管理；这里填的是把传言当作通知来源时的主题名。"
         }
         return text
     }
@@ -945,9 +945,9 @@ struct ServiceConfigView: View {
                         preference.urlOverride = trimmed.isEmpty ? nil : newValue
                     }
                 }
-                // ntfy 的地址同时决定主题浏览与通知同步，改完立刻重算。
-                if service.id == "ntfy" {
-                    Task { _ = await model.loadServerNtfyTopics() }
+                // 传言的地址同时决定主题浏览与通知同步，改完立刻重算。
+                if service.id == "chuanyan" {
+                    Task { _ = await model.loadServerChuanyanTopics() }
                 }
             }
         )

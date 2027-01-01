@@ -78,7 +78,7 @@
 | 状态色 | `.green`（离线可用）/ `.orange`（未配置、凭据未知）/ `.red`（未读、凭据失效）/ `.purple`（开演倒计时）；macOS 首页行内只保留 `.orange` 与 `.red`，`.green` 改由 tooltip 承载（见 3.1） | `CatalogView.swift:320-329`、`IntegrationStatusBanner.swift:4-13` |
 | 十六进制解析 | `Color(hex:)`，支持 3 位与 6 位，sRGB，无 `#` | `DesignSystem.swift:11-28` |
 
-#### 服务色板（14 组，唯一事实来源）
+#### 服务色板（15 组，唯一事实来源）
 
 | 服务 | id | tint | SF Symbol | 分类 |
 | :-- | :-- | :-- | :-- | :-- |
@@ -87,13 +87,14 @@
 | 拾帧集 | `bili-history` | `D9527A` | `play.square.stack` | 影像与媒体 |
 | 流霞 | `liuxia` | `C96A9B` | `photo.stack` | 影像与媒体 |
 | 图切 | `tuqie` | `6B7A8F` | `scissors` | 影像与媒体 |
+| 风月 | `fengyue` | `C0577A` | `film` | 影像与媒体 |
 | 货殖 | `huozhi` | `B8862F` | `chart.pie` | 财务 |
 | 吾身 | `diarum` | `4C8DF6` | `book.closed` | 知识与阅读 |
 | 青野集 | `qingye` | `3F9A6B` | `leaf` | 知识与阅读 |
 | 察新 | `chaxin` | `4E8299` | `newspaper` | 知识与阅读 |
 | 牵丝 | `qiansi` | `8F63C9` | `point.3.filled.connected.trianglepath.dotted` | 知识与阅读 |
 | 月汐 | `yuexi` | `6E7BD4` | `moon.stars` | 生活 |
-| ntfy | `ntfy` | `2A9D8F` | `bell.badge` | 基建与运维 |
+| 传言 | `chuanyan` | `2A9D8F` | `bell.badge` | 基建与运维 |
 | 蜂巢 | `qbhive` | `3B82C4` | `arrow.down.circle.fill` | 基建与运维 |
 | whoami | `whoami` | `6B7280` | `network` | 基建与运维 |
 
@@ -193,9 +194,9 @@ RootView（TabView）
 ├── 通知 · bell ── NavigationStack(inboxPath) · .badge(未读数)
 │   └── NotificationsView（权限提示 / 按应用汇总 / 按天分组 / 空态）
 └── 设置 · gearshape ── NavigationStack
-    └── SettingsView（接入方式 / 服务 / 通知 / ntfy / 演出 / 中继 / 诊断 / 数据 / 关于）
+    └── SettingsView（接入方式 / 服务 / 通知 / 传言 / 演出 / 中继 / 诊断 / 数据 / 关于）
          ├── ServiceSettingsListView → ServiceConfigView
-         ├── NtfyTopicsView → ServiceConfigView(ntfy)
+         ├── ChuanyanTopicsView → ServiceConfigView(chuanyan)
          └── DiagnosticsView → ServiceConfigView
 ```
 
@@ -206,7 +207,7 @@ RootView（TabView）
 | 独立窗口 | 设置（`Settings` 场景） | `MacSettingsPage`（`ScrollView`）+ `MacSettingsGroup` × 10 | `Picker` / `Toggle` / `Stepper` / 跳转行 / 分组卡片 |
 | 二级 | 服务与接入 | macOS：`MacSettingsPage` + 分类卡片；iOS：`List` | 进入单服务配置 |
 | 二级 | 单服务配置 | macOS：`MacSettingsPage` + 9 组卡片；iOS：`Form` + 9 个 `Section` | 凭据、地址、通知、能力开关 |
-| 二级 | ntfy 主题 / 诊断 | macOS：分组卡片；iOS：`Form` / `List` | 订阅、检测、日志 |
+| 二级 | 传言主题 / 诊断 | macOS：分组卡片；iOS：`Form` / `List` | 订阅、检测、日志 |
 | 二级 | 网页版服务页 | `ZStack` + `WebView` + 进度条 | 浏览、更多菜单 |
 | 二级 | 原生页 × 12 | `List` + 指标卡 + 筛选 chips | 刷新、搜索、行内展开、`.sheet` 表单 |
 
@@ -532,7 +533,7 @@ RootView（TabView）
 1. **多窗口**。`WindowGroup` 天然支持 `⌘N` 多开，每个窗口持独立的 `NavigationPath` 与 `tab` 选中。深链（`zhongmiao://`）在**最前面的窗口**消费：`consumePendingRoute()` 已有「强制回首页」的语义，多窗口下需限定到 key window，避免所有窗口一起跳。
 2. **Dock 菜单**。在 Dock 图标右键提供「新建窗口」「最近打开的服务（最多 5 个）」「诊断」。最近服务取 `ServiceCatalog` 与本地访问记录，不新增持久化结构。
 3. **状态栏常驻**。`MenuBarExtra` 作为候选形态列出，但不作为设计承诺：它要「开机就在状态栏」，需要登录项；`SMAppService` 在免费账号下不可用（详见 7.2）。可实现的子集是「App 已启动时在状态栏显示入口，退出即消失」，价值有限，因此不进入第一版范围。
-4. **关窗行为**。保持「关窗不退出」——通知轮询与 ntfy 订阅依赖进程存活（`docs/推送方案.md:109`）。若后续要加「关窗即退出」，必须同时提供「退出后不再收通知」的明确提示，不能静默改变语义。
+4. **关窗行为**。保持「关窗不退出」——通知轮询与传言订阅依赖进程存活（`docs/推送方案.md:109`）。若后续要加「关窗即退出」，必须同时提供「退出后不再收通知」的明确提示，不能静默改变语义。
 5. **窗口恢复**。记录上次窗口尺寸与位置；「应用 / 通知」的选中项在会话内保留，跨启动回到「应用」；设置窗口按系统偏好设置窗口的习惯不参与恢复。
 
 **沿用 / 映射 / 禁改**：不改 `scenePhase` 的回调语义；`persistOnBackground()` 在 macOS 的触发时机（失焦 vs 隐藏）需在代码阶段单独核对，设计上不假设它等同于 iOS 的后台。
@@ -549,7 +550,7 @@ RootView（TabView）
 
 **实现**：`Settings { SettingsView() }` 场景，窗口标题为 `"众妙"设置`、内容 820×720；`RootView` 的主窗口只剩「应用 / 通知」两页。入口三处对齐同一个目的地——App 菜单「设置…（`⌘,`）」（系统为 `Settings` 场景自动挂项，不再手写 `CommandGroup(replacing: .appSettings)`）、主窗口工具栏的齿轮、`视图` 菜单的 `⌘3`。二级页仍是 sheet + 右上「完成」。
 
-**系统托管的部分**：`Settings` 窗口不进窗口列表、不参与状态恢复；关掉它不影响进程（通知轮询与 ntfy 订阅照常）。
+**系统托管的部分**：`Settings` 窗口不进窗口列表、不参与状态恢复；关掉它不影响进程（通知轮询与传言订阅照常）。
 
 #### 3.7.2 界面缩放（4K 屏）
 
@@ -614,12 +615,12 @@ iOS 上一对是 242 / 255，卡片才立得起来。
 亮色下卡片反而比页面更深（238 / 246），分组立不起来；同时 `NavigationLink` 在 `Form` 里会被拆成
 「标签 + 值」的两列，既没有箭头也点不动。因此 macOS 设置页改用 `MacSettingsPage` + `MacSettingsGroup`
 自绘（`Sources/macOS/MacSettingsCards.swift`）：页面与卡片取 4.2 那一对动态色，行高 32、左右留白 14、
-行间 0.5pt 分隔线，跳转行自带箭头与悬停反馈。二级页（服务与接入 / ntfy 主题 / 诊断）走 `sheet` + 右下「完成」，
+行间 0.5pt 分隔线，跳转行自带箭头与悬停反馈。二级页（服务与接入 / 传言主题 / 诊断）走 `sheet` + 右下「完成」，
 `push` 只在 sheet 内部发生（列表 → 单服务页，靠系统返回箭头）；「完成」挂在 `NavigationStack` 上而不是目的地，
 否则 push 一层就把它带走，用户得先退才能关 sheet。
 iOS 侧仍是 `Form` + `Section`，两端共用同一份字段与文案。
 
-**同一套卡片覆盖全部设置类页面**：服务与接入（分类卡片 + 服务行）、单服务配置（9 组）、ntfy 主题、诊断
+**同一套卡片覆盖全部设置类页面**：服务与接入（分类卡片 + 服务行）、单服务配置（9 组）、传言主题、诊断
 四页在 macOS 上都改用 `MacSettingsPage` / `MacSettingsGroup` / `MacSettingsRow`。诊断原来用的是 `List`——
 macOS 上 `List` 铺满整窗、行直接贴边，和设置页的卡片是两种语言，核对时能一眼看出不一致。
 
@@ -921,7 +922,7 @@ iOS 路径的改动都落在 `#if os(macOS)` 之外为零、或平台取值保�
 | :-- | :-- | :-- |
 | 服务与接入改卡片 | `ServiceSettingsListView` 的 macOS 分支：概览组 + 每个分类一张卡片，行是 `MacServiceLinkRow`（图标 / 名称 / 地址 / 优先级 / 状态 / 箭头），点行 `navigationDestination` 进单服务页 | 列表里 14 个服务分 5 张卡片，首行有键盘焦点时的蓝框正常；130% 下图标 34、行高 57，地址不截断 |
 | 单服务配置改卡片 | `ServiceConfigView.formContent` 按平台分流，macOS 走 `macForm`：概览 / 地址 / 鉴权 / 原生能力 / 通知 / 提醒 / 首页显示 / 打开方式 / 诊断与维护 九组，绑定与文案与 iOS 共用 | 与设置页同一套行高与卡片色；「修改凭据」「开启通知权限」「清空收件箱」等按钮均为可见胶囊 |
-| ntfy 主题改卡片 | `NtfyTopicsView` 分平台：服务器主题 / 已订阅 / 新建主题 / 服务器 四组 | 「订阅」是整行热区，「取消订阅」是行尾红字按钮，输入框吃满剩余宽度 |
+| 传言主题改卡片 | `ChuanyanTopicsView` 分平台：服务器主题 / 已订阅 / 新建主题 / 服务器 四组 | 「订阅」是整行热区，「取消订阅」是行尾红字按钮，输入框吃满剩余宽度 |
 | 诊断改卡片 | `DiagnosticsView` 分平台：连通性（图标 + 地址 + 状态 + `…` 菜单）/ 原生接入（图标 + 优先级·鉴权 + 提醒数 + 状态）/ 离线说明 / 运行状态 / 运行日志 | `…` 菜单用 `.menuStyle(.borderlessButton)` + `.menuIndicator(.hidden)`；日志行可选中复制 |
 | 按钮立体化 | `MacSettingsCards.swift` 的 `ZMPushButtonStyle` + `.zmPushButton()`；`SecretField` 的 `secretActionStyle()` 在 macOS 走它 | 暗色下底白 8%（卡片 40 → 约 56），亮色下黑 8%（卡片 255 → 约 235），描边 0.5pt；悬停 / 按下 / 禁用三态逐张截图核对 |
 | 「完成」留驻 | `SettingsView` 的 `.toolbar` 从目的地移到 `NavigationStack` 上 | push 进单服务页后右下「完成」仍在（此前会跟着目的地一起消失） |

@@ -8,8 +8,8 @@ struct ServicePreference: Codable, Hashable, Sendable {
     /// 是否纳入通知同步的目标集合。前台同步、重连补拉、后台刷新都受它约束，
     /// 关掉即完全不向该服务发起通知请求。
     var notificationsEnabled: Bool
-    /// ntfy 主题（为空表示该服务不通过 ntfy 投递）。
-    var ntfyTopic: String?
+    /// 传言主题（为空表示该服务不通过传言投递）。
+    var chuanyanTopic: String?
     /// 通用通知流路径，例如 `/api/notifications`。
     var feedPath: String?
     /// 是否在首页置顶（排在所属分类最前）。
@@ -19,20 +19,22 @@ struct ServicePreference: Codable, Hashable, Sendable {
     var isHidden: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case urlOverride, notificationsEnabled, ntfyTopic, feedPath, isPinned, isHidden
+        case urlOverride, notificationsEnabled, feedPath, isPinned, isHidden
+        /// 沿用旧键名，保证升级后旧设置里的主题配置不丢。
+        case chuanyanTopic = "ntfyTopic"
     }
 
     init(
         urlOverride: String? = nil,
         notificationsEnabled: Bool = false,
-        ntfyTopic: String? = nil,
+        chuanyanTopic: String? = nil,
         feedPath: String? = nil,
         isPinned: Bool = false,
         isHidden: Bool = false
     ) {
         self.urlOverride = urlOverride
         self.notificationsEnabled = notificationsEnabled
-        self.ntfyTopic = ntfyTopic
+        self.chuanyanTopic = chuanyanTopic
         self.feedPath = feedPath
         self.isPinned = isPinned
         self.isHidden = isHidden
@@ -45,7 +47,7 @@ struct ServicePreference: Codable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         urlOverride = try container.decodeIfPresent(String.self, forKey: .urlOverride)
         notificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? false
-        ntfyTopic = try container.decodeIfPresent(String.self, forKey: .ntfyTopic)
+        chuanyanTopic = try container.decodeIfPresent(String.self, forKey: .chuanyanTopic)
         feedPath = try container.decodeIfPresent(String.self, forKey: .feedPath)
         isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         isHidden = try container.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
@@ -55,7 +57,7 @@ struct ServicePreference: Codable, Hashable, Sendable {
     static func `default`(for service: ServiceDefinition) -> ServicePreference {
         ServicePreference(
             notificationsEnabled: service.notificationsEnabledByDefault,
-            ntfyTopic: service.ntfyTopic,
+            chuanyanTopic: service.chuanyanTopic,
             feedPath: service.notificationFeedPath
         )
     }
@@ -67,8 +69,8 @@ struct AppSettings: Codable, Hashable, Sendable {
     var servicePreferences: [String: ServicePreference]
     /// 可选：自建推送中继地址（见 server/push-relay）。
     var relayURL: String
-    /// ntfy 服务地址覆盖（默认取注册表里 ntfy 的解析结果）。
-    var ntfyBaseURLOverride: String
+    /// 传言服务地址覆盖（默认取注册表里传言的解析结果）。
+    var chuanyanBaseURLOverride: String
     /// 后台刷新开关。
     var backgroundRefreshEnabled: Bool
     /// 冷启动回看窗口（小时）。
@@ -146,7 +148,7 @@ struct AppSettings: Codable, Hashable, Sendable {
         addressing: AddressSettings = .default,
         servicePreferences: [String: ServicePreference] = [:],
         relayURL: String = "",
-        ntfyBaseURLOverride: String = "",
+        chuanyanBaseURLOverride: String = "",
         backgroundRefreshEnabled: Bool = true,
         lookbackHours: Int = 24,
         inboxCapacity: Int = 500,
@@ -164,7 +166,7 @@ struct AppSettings: Codable, Hashable, Sendable {
         self.addressing = addressing
         self.servicePreferences = servicePreferences
         self.relayURL = relayURL
-        self.ntfyBaseURLOverride = ntfyBaseURLOverride
+        self.chuanyanBaseURLOverride = chuanyanBaseURLOverride
         self.backgroundRefreshEnabled = backgroundRefreshEnabled
         self.lookbackHours = lookbackHours
         self.inboxCapacity = inboxCapacity
@@ -182,7 +184,9 @@ struct AppSettings: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case addressing, servicePreferences, relayURL
-        case ntfyBaseURLOverride, backgroundRefreshEnabled, lookbackHours, inboxCapacity
+        /// 沿用旧键名，保证升级后单独填过的地址不丢。
+        case chuanyanBaseURLOverride = "ntfyBaseURLOverride"
+        case backgroundRefreshEnabled, lookbackHours, inboxCapacity
         case showServiceCapabilityTags
         case interfaceScale
         case keepExternalLinksInApp
@@ -192,13 +196,13 @@ struct AppSettings: Codable, Hashable, Sendable {
     }
 
     /// 逐字段解码，新增字段缺失时回落到默认值 —— 旧版本存下的设置不能因为
-    /// 多了 `ntfyToken` 就整份解码失败。
+    /// 结构演进整份解码失败。
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         addressing = try container.decodeIfPresent(AddressSettings.self, forKey: .addressing) ?? .default
         servicePreferences = try container.decodeIfPresent([String: ServicePreference].self, forKey: .servicePreferences) ?? [:]
         relayURL = try container.decodeIfPresent(String.self, forKey: .relayURL) ?? ""
-        ntfyBaseURLOverride = try container.decodeIfPresent(String.self, forKey: .ntfyBaseURLOverride) ?? ""
+        chuanyanBaseURLOverride = try container.decodeIfPresent(String.self, forKey: .chuanyanBaseURLOverride) ?? ""
         backgroundRefreshEnabled = try container.decodeIfPresent(Bool.self, forKey: .backgroundRefreshEnabled) ?? true
         lookbackHours = try container.decodeIfPresent(Int.self, forKey: .lookbackHours) ?? 24
         inboxCapacity = try container.decodeIfPresent(Int.self, forKey: .inboxCapacity) ?? 500
@@ -255,12 +259,12 @@ struct AppSettings: Codable, Hashable, Sendable {
         servicePreferences[serviceID] = current
     }
 
-    /// 通知是否真的能产生数据：要么有 feed，要么有 ntfy 主题，要么配了中继。
+    /// 通知是否真的能产生数据：要么有 feed，要么有传言主题，要么配了中继。
     func hasNotificationChannel(for service: ServiceDefinition) -> Bool {
         let pref = preference(for: service)
         if !pref.notificationsEnabled { return false }
         let hasFeed = !(pref.feedPath ?? "").trimmingCharacters(in: .whitespaces).isEmpty
-        let hasTopic = !(pref.ntfyTopic ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+        let hasTopic = !(pref.chuanyanTopic ?? "").trimmingCharacters(in: .whitespaces).isEmpty
         let hasRelay = !relayURL.trimmingCharacters(in: .whitespaces).isEmpty
         return hasFeed || hasTopic || (hasRelay && service.kind != .utility)
     }

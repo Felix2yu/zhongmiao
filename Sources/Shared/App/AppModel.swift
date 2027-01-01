@@ -10,8 +10,8 @@ import UIKit
 import AppKit
 #endif
 
-/// `loadServerNtfyTopics()` 的失败原因（`Result` 的 Failure 需要符合 `Error`）。
-struct NtfyTopicsError: Error, Sendable {
+/// `loadServerChuanyanTopics()` 的失败原因（`Result` 的 Failure 需要符合 `Error`）。
+struct ChuanyanTopicsError: Error, Sendable {
     var message: String
 }
 
@@ -43,8 +43,8 @@ final class AppModel {
     private(set) var log: [String] = []
     /// 进入网页版的次数与停留时长，只在本机聚合，用于判断哪些服务仍依赖网页兜底。
     private(set) var webVisits: [WebVisitSummary] = WebVisitStore.load()
-    /// 独立订阅的 ntfy 主题（不属于任何应用），按需轮询进收件箱。
-    private(set) var ntfyTopics: [String]
+    /// 独立订阅的传言主题（不属于任何应用），按需轮询进收件箱。
+    private(set) var chuanyanTopics: [String]
     /// 缓存中尚未散场的演出，供设置页展示与提醒排程使用。
     private(set) var shows: [Show] = []
     /// 系统日历授权被拒或失效时的可读提示，设置页展示；授权成功后清空。
@@ -69,7 +69,7 @@ final class AppModel {
     private var observers: [NSObjectProtocol] = []
     private var hasActivated = false
     /// 服务端上次拒绝「标记已读」时用的令牌。换了令牌才值得再试。
-    private var ntfyRejectedToken: String?
+    private var chuanyanRejectedToken: String?
 
     // MARK: - 页面路由
 
@@ -107,7 +107,7 @@ final class AppModel {
 
         let settings = SettingsStorage.load()
         self.settings = settings
-        self.ntfyTopics = NtfySubscriptionStore.load()
+        self.chuanyanTopics = ChuanyanSubscriptionStore.load()
         let scheduler = NotificationScheduler()
         self.scheduler = scheduler
         self.engine = NotificationEngine(scheduler: scheduler, capacity: settings.inboxCapacity)
@@ -135,7 +135,7 @@ final class AppModel {
 
     // 旧调用点仍按属性读取；实际值来自 Keychain。
     var mujianToken: String { integrations.secrets.value(for: .mujian) }
-    var ntfyToken: String { integrations.secrets.value(for: .ntfy) }
+    var chuanyanToken: String { integrations.secrets.value(for: .chuanyan) }
     var relaySecret: String { integrations.secrets.value(for: .relay) }
 
     /// 由 AppDelegate 调用：注册通知代理、启动网络监听。必须早于页面加载。
@@ -427,20 +427,20 @@ final class AppModel {
         return url(for: service)
     }
 
-    /// ntfy 的服务器地址。
+    /// 传言的服务器地址。
     ///
-    /// ntfy 本身也是一个服务，地址覆盖统一写在「服务与接入 → ntfy」里，
+    /// 传言本身也是一个服务，地址覆盖统一写在「服务与接入 → 传言」里，
     /// 与主题浏览、通知同步共用同一份配置。旧版本把这一项单独存在
-    /// `ntfyBaseURLOverride`（「ntfy 主题」页里那个输入框），仍作为回落读取一次，
+    /// `ntfyBaseURLOverride`（「传言主题」页里那个输入框），仍作为回落读取一次，
     /// 避免升级后已填的地址失效。
-    func resolvedNtfyBase() -> URL? {
-        guard let service = ServiceCatalog.service(id: "ntfy") else { return nil }
+    func resolvedChuanyanBase() -> URL? {
+        guard let service = ServiceCatalog.service(id: "chuanyan") else { return nil }
         let serviceOverride = settings.preference(for: service).urlOverride?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !serviceOverride.isEmpty {
             return url(for: service)
         }
-        let legacy = settings.ntfyBaseURLOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        let legacy = settings.chuanyanBaseURLOverride.trimmingCharacters(in: .whitespacesAndNewlines)
         if !legacy.isEmpty {
             let normalized = legacy.contains("://") ? legacy : "https://" + legacy
             return URL(string: normalized)
@@ -454,51 +454,56 @@ final class AppModel {
         return URL(string: raw.contains("://") ? raw : "https://" + raw)
     }
 
-    // MARK: - ntfy 主题订阅
+    // MARK: - 传言主题订阅
 
-    /// 订阅一个 ntfy 主题。返回错误文案；成功后立即同步一次。
+    /// 订阅一个传言主题。返回错误文案；成功后立即同步一次。
     @discardableResult
-    func subscribeNtfyTopic(_ raw: String) -> String? {
-        guard let topic = NtfyTopic.normalized(raw) else {
-            return NtfyTopic.validationMessage(for: raw) ?? "主题名不合法"
+    func subscribeChuanyanTopic(_ raw: String) -> String? {
+        guard let topic = ChuanyanTopic.normalized(raw) else {
+            return ChuanyanTopic.validationMessage(for: raw) ?? "主题名不合法"
         }
-        guard !ntfyTopics.contains(topic) else { return nil }
-        ntfyTopics.append(topic)
-        NtfySubscriptionStore.save(ntfyTopics)
-        appendLog("订阅 ntfy 主题：\(topic)")
-        syncNow(reason: "订阅 ntfy 主题")
+        guard !chuanyanTopics.contains(topic) else { return nil }
+        chuanyanTopics.append(topic)
+        ChuanyanSubscriptionStore.save(chuanyanTopics)
+        appendLog("订阅传言主题：\(topic)")
+        syncNow(reason: "订阅传言主题")
         return nil
     }
 
-    func unsubscribeNtfyTopic(_ topic: String) {
-        guard ntfyTopics.contains(topic) else { return }
-        ntfyTopics.removeAll { $0 == topic }
-        NtfySubscriptionStore.save(ntfyTopics)
-        appendLog("取消订阅 ntfy 主题：\(topic)")
+    func unsubscribeChuanyanTopic(_ topic: String) {
+        guard chuanyanTopics.contains(topic) else { return }
+        chuanyanTopics.removeAll { $0 == topic }
+        ChuanyanSubscriptionStore.save(chuanyanTopics)
+        appendLog("取消订阅传言主题：\(topic)")
     }
 
-    func isNtfyTopicSubscribed(_ topic: String) -> Bool {
-        ntfyTopics.contains(topic)
+    func isChuanyanTopicSubscribed(_ topic: String) -> Bool {
+        chuanyanTopics.contains(topic)
     }
 
-    /// 拉取服务器上已有缓存消息的主题（`GET /v1/topics`，不要求鉴权）。
-    func loadServerNtfyTopics() async -> Result<[String], NtfyTopicsError> {
-        guard let base = resolvedNtfyBase() else {
-            return .failure(NtfyTopicsError(
-                message: "还没有可用的 ntfy 地址。先到「接入方式」配置基础域名，或在本页填写 ntfy 地址。"
+    /// 拉取令牌主题范围内的主题（`GET /api/v1/hub/topics`，需要 subscribe 权限）。
+    func loadServerChuanyanTopics() async -> Result<[String], ChuanyanTopicsError> {
+        guard let base = resolvedChuanyanBase() else {
+            return .failure(ChuanyanTopicsError(
+                message: "还没有可用的传言地址。先到「接入方式」配置基础域名，或在本页填写传言地址。"
+            ))
+        }
+        guard !chuanyanToken.isEmpty else {
+            return .failure(ChuanyanTopicsError(
+                message: "还没有配置传言访问令牌。请到「服务与接入 → 传言」填写应用令牌。"
             ))
         }
         do {
-            return .success(try await feeds.fetchNtfyTopics(base: base, token: ntfyToken))
+            return .success(try await feeds.fetchChuanyanTopics(base: base, token: chuanyanToken))
         } catch {
-            return .failure(NtfyTopicsError(message: Self.describe(error)))
+            return .failure(ChuanyanTopicsError(message: Self.describe(error)))
         }
     }
 
     // MARK: - 同步
 
     func buildTargets() -> [SyncTarget] {
-        let ntfyBase = resolvedNtfyBase()
+        let chuanyanBase = resolvedChuanyanBase()
         let relay = relayURL()
         var targets: [SyncTarget] = []
 
@@ -508,7 +513,7 @@ final class AppModel {
             guard let base = url(for: service) else { continue }
 
             let feedPath = pref.feedPath?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let topic = pref.ntfyTopic?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let topic = pref.chuanyanTopic?.trimmingCharacters(in: .whitespacesAndNewlines)
             let hasFeed = !(feedPath ?? "").isEmpty
             let hasTopic = !(topic ?? "").isEmpty
 
@@ -522,28 +527,28 @@ final class AppModel {
                     serviceName: service.name,
                     baseURL: base,
                     feedPath: hasFeed ? feedPath : nil,
-                    ntfyTopic: hasTopic ? topic : nil,
-                    ntfyBaseURL: hasTopic ? ntfyBase : nil,
-                    ntfyToken: ntfyToken,
+                    chuanyanTopic: hasTopic ? topic : nil,
+                    chuanyanBaseURL: hasTopic ? chuanyanBase : nil,
+                    chuanyanToken: chuanyanToken,
                     relayURL: useRelay ? relay : nil,
                     relaySecret: relaySecret
                 )
             )
         }
 
-        // 独立订阅的主题：不属于任何应用，用 `ntfy:<topic>` 当伪服务 id，
-        // 让游标、去重键与展示都按主题分开（详见 NtfyTopic）。
-        if let ntfyBase {
-            for topic in ntfyTopics {
+        // 独立订阅的主题：不属于任何应用，用 `chuanyan:<topic>` 当伪服务 id，
+        // 让游标、去重键与展示都按主题分开（详见 ChuanyanTopic）。
+        if let chuanyanBase {
+            for topic in chuanyanTopics {
                 targets.append(
                     SyncTarget(
-                        serviceID: NtfyTopic.serviceID(for: topic),
+                        serviceID: ChuanyanTopic.serviceID(for: topic),
                         serviceName: topic,
-                        baseURL: ntfyBase,
+                        baseURL: chuanyanBase,
                         feedPath: nil,
-                        ntfyTopic: topic,
-                        ntfyBaseURL: ntfyBase,
-                        ntfyToken: ntfyToken,
+                        chuanyanTopic: topic,
+                        chuanyanBaseURL: chuanyanBase,
+                        chuanyanToken: chuanyanToken,
                         relayURL: nil,
                         relaySecret: ""
                     )
@@ -659,17 +664,17 @@ final class AppModel {
     }
 
     private func handleNotificationOpen(serviceID: String, urlString: String?, target: NativeTarget?) {
-        if let target, target.kind.hasPrefix("ntfy-") {
-            pendingRoute = Route(serviceID: "ntfy", target: target)
-            appendLog("打开 ntfy 原生消息：\(target.identifier)")
+        if let target, target.kind.hasPrefix("chuanyan-") {
+            pendingRoute = Route(serviceID: "chuanyan", target: target)
+            appendLog("打开传言原生消息：\(target.identifier)")
             return
         }
-        if let topic = NtfyTopic.topic(fromServiceID: serviceID) {
+        if let topic = ChuanyanTopic.topic(fromServiceID: serviceID) {
             pendingRoute = Route(
-                serviceID: "ntfy",
-                target: NativeTarget(kind: "ntfy-topic", identifier: topic)
+                serviceID: "chuanyan",
+                target: NativeTarget(kind: "chuanyan-topic", identifier: topic)
             )
-            appendLog("打开 ntfy 原生主题：\(topic)")
+            appendLog("打开传言原生主题：\(topic)")
             return
         }
 
@@ -679,7 +684,7 @@ final class AppModel {
             guard !raw.isEmpty else { return nil }
             return URL(string: raw)
         }
-        if let ntfyBase = resolvedNtfyBase(), url == ntfyBase, serviceID != "ntfy" {
+        if let chuanyanBase = resolvedChuanyanBase(), url == chuanyanBase, serviceID != "chuanyan" {
             url = nil
         }
         pendingRoute = Route(serviceID: routeID, url: url, target: target)
@@ -721,43 +726,39 @@ final class AppModel {
         }
     }
 
-    /// 把已读状态推回 ntfy 服务端，让网页版和其它设备也跟着变成已读。
+    /// 把已读状态推回传言服务端，让网页版和其它设备也跟着变成已读。
     ///
-    /// 服务端把它转成一条 `message_clear` 广播，订阅同一主题的人都会看到。
+    /// 走 `POST /api/v1/messages/batch` 批量标记，单次最多 200 个 id。
     /// 本地状态先落库，推送是尽力而为：推失败不影响本地，只是服务端暂时落后。
     private func pushReadStateToServer(_ items: [NotificationItem]) async {
         // 上次被服务端拒绝过就别再试了，除非令牌换了。
-        guard ntfyRejectedToken != ntfyToken else { return }
-        guard let base = resolvedNtfyBase() else { return }
+        guard chuanyanRejectedToken != chuanyanToken else { return }
+        guard let base = resolvedChuanyanBase() else { return }
 
-        // 按主题分组：一个主题一次请求，服务端会按主题逐条广播。
-        var byTopic: [String: [String]] = [:]
+        var ids: [String] = []
         for item in items {
-            guard let topic = item.ntfyTopic, !topic.isEmpty else { continue }
-            guard let target = item.ntfyTargetID else { continue }
-            byTopic[topic, default: []].append(target)
+            guard item.chuanyanTopic?.isEmpty == false else { continue }
+            guard let target = item.chuanyanTargetID else { continue }
+            ids.append(target)
         }
-        guard !byTopic.isEmpty else { return }
+        guard !ids.isEmpty else { return }
 
-        for (topic, ids) in byTopic {
-            let outcome = await feeds.markNtfyRead(
-                base: base,
-                topic: topic,
-                ids: ids,
-                token: ntfyToken
-            )
-            switch outcome {
-            case .accepted:
-                appendLog("已读状态已同步到 ntfy：\(topic)（\(ids.count) 条）")
-            case .notFound:
-                appendLog("ntfy 上找不到 \(topic) 的这批消息，无需标记")
-            case .rejected(let status):
-                // 服务端拒绝写入：缺令牌或没有该主题的写权限，再试也没用。
-                ntfyRejectedToken = ntfyToken
-                appendLog("ntfy 拒绝标记已读（HTTP \(status)）：需要访问令牌或该主题的写权限")
-            case .failed:
-                appendLog("ntfy 标记已读失败：\(topic)")
-            }
+        let outcome = await feeds.markChuanyanRead(
+            base: base,
+            ids: ids,
+            token: chuanyanToken
+        )
+        switch outcome {
+        case .accepted:
+            appendLog("已读状态已同步到传言（\(ids.count) 条）")
+        case .notFound:
+            appendLog("传言上找不到这批消息，无需标记")
+        case .rejected(let status):
+            // 服务端拒绝写入：缺令牌或没有该主题的权限，再试也没用。
+            chuanyanRejectedToken = chuanyanToken
+            appendLog("传言拒绝标记已读（HTTP \(status)）：需要访问令牌或该主题的订阅权限")
+        case .failed:
+            appendLog("传言标记已读失败")
         }
     }
 
@@ -774,8 +775,8 @@ final class AppModel {
 
     func openNotification(_ item: NotificationItem) {
         markRead(item)
-        if item.source == .ntfy {
-            pendingRoute = Route(serviceID: "ntfy", target: item.ntfyNativeTarget)
+        if item.source == .chuanyan {
+            pendingRoute = Route(serviceID: "chuanyan", target: item.chuanyanNativeTarget)
         } else {
             pendingRoute = Route(
                 serviceID: ServiceDisplay.routeServiceID(for: item.serviceID),

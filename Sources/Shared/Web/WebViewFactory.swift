@@ -212,7 +212,7 @@ enum WebViewFactory {
         }
         var content = meta.getAttribute('content') || 'width=device-width, initial-scale=1';
         // 不用 viewport-fit=cover：cover 会让页面视口延伸到导航栏和状态栏下面，
-        // 页面里 position: fixed 的顶栏（例如 ntfy 的汉堡菜单）会被系统导航栏压住、点不到。
+        // 页面里 position: fixed 的顶栏（例如传言/ntfy 的汉堡菜单）会被系统导航栏压住、点不到。
         content = content.replace(/viewport-fit\s*=\s*[a-z-]+/i, 'viewport-fit=auto');
         if (content.indexOf('viewport-fit') === -1) {
           content += ', viewport-fit=auto';

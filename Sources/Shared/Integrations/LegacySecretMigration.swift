@@ -26,7 +26,8 @@ enum LegacySecretMigration {
 
     private static let mappings: [(jsonKey: String, key: SecretStore.LegacyKey)] = [
         ("relaySecret", .relay),
-        ("ntfyToken", .ntfy),
+        // 旧设置里的 ntfy 令牌迁移到传言（同一把钥匙串账号 legacy.ntfy）。
+        ("ntfyToken", .chuanyan),
         ("mujianToken", .mujian)
     ]
 

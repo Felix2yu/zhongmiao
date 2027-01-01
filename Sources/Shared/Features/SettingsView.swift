@@ -152,7 +152,7 @@ struct SettingsView: View {
 
             MacSettingsGroup(
                 title: "通知",
-                footer: "通知走三条通道：页面内提醒直接桥接为系统通知；ntfy 主题与各应用的通知流由后台刷新拉取；配置中继后还可接收 APNs 推送并补齐漏收事件。各服务用哪条通道在它自己的配置页里选。"
+                footer: "通知走三条通道：页面内提醒直接桥接为系统通知；传言主题与各应用的通知流由后台刷新拉取；配置中继后还可接收 APNs 推送并补齐漏收事件。各服务用哪条通道在它自己的配置页里选。"
             ) {
                 MacSettingsRow(title: "授权状态") {
                     Text(model.notificationStatusText)
@@ -193,15 +193,15 @@ struct SettingsView: View {
             }
 
             MacSettingsGroup(
-                title: "ntfy 订阅",
-                footer: "列出服务器上已有消息的主题，点一下即订阅。ntfy 的服务器地址与访问令牌在「服务与接入 → ntfy」里，不在这里重复填写。"
+                title: "传言订阅",
+                footer: "列出服务器上已有消息的主题，点一下即订阅。传言的服务器地址与访问令牌在「服务与接入 → 传言」里，不在这里重复填写。"
             ) {
                 MacSettingsLinkRow(
-                    title: "ntfy 主题",
+                    title: "传言主题",
                     systemImage: "bell.badge",
-                    detail: model.ntfyTopics.isEmpty ? "未订阅" : "\(model.ntfyTopics.count) 个主题"
+                    detail: model.chuanyanTopics.isEmpty ? "未订阅" : "\(model.chuanyanTopics.count) 个主题"
                 ) {
-                    route = .ntfy
+                    route = .chuanyan
                 }
             }
 
@@ -407,8 +407,8 @@ struct SettingsView: View {
         switch route {
         case .services:
             ServiceSettingsListView()
-        case .ntfy:
-            NtfyTopicsView()
+        case .chuanyan:
+            ChuanyanTopicsView()
         case .diagnostics:
             DiagnosticsView()
         }
@@ -488,21 +488,21 @@ struct SettingsView: View {
             } header: {
                 Text("通知")
             } footer: {
-                footnote("通知走三条通道：页面内提醒直接桥接为系统通知；ntfy 主题与各应用的通知流由后台刷新拉取；配置中继后还可接收 APNs 推送并补齐漏收事件。各服务用哪条通道在它自己的配置页里选。")
+                footnote("通知走三条通道：页面内提醒直接桥接为系统通知；传言主题与各应用的通知流由后台刷新拉取；配置中继后还可接收 APNs 推送并补齐漏收事件。各服务用哪条通道在它自己的配置页里选。")
             }
 
             Section {
                 settingsLink(
-                    "ntfy 主题",
+                    "传言主题",
                     systemImage: "bell.badge",
-                    detail: model.ntfyTopics.isEmpty ? "未订阅" : "\(model.ntfyTopics.count) 个主题"
+                    detail: model.chuanyanTopics.isEmpty ? "未订阅" : "\(model.chuanyanTopics.count) 个主题"
                 ) {
-                    NtfyTopicsView()
+                    ChuanyanTopicsView()
                 }
             } header: {
-                Text("ntfy 订阅")
+                Text("传言订阅")
             } footer: {
-                footnote("列出服务器上已有消息的主题，点一下即订阅。ntfy 的服务器地址与访问令牌在「服务与接入 → ntfy」里，不在这里重复填写。")
+                footnote("列出服务器上已有消息的主题，点一下即订阅。传言的服务器地址与访问令牌在「服务与接入 → 传言」里，不在这里重复填写。")
             }
 
             Section {
@@ -837,7 +837,7 @@ struct SettingsView: View {
 /// push 出来的系统返回按钮会和它抢位置，不如一个明确的「完成」。
 enum SettingsRoute: Hashable, Identifiable {
     case services
-    case ntfy
+    case chuanyan
     case diagnostics
 
     var id: Self { self }

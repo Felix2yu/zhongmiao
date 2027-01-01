@@ -254,12 +254,12 @@ private struct ServiceRow: View {
         return parts.joined(separator: "，")
     }
 
-    /// ntfy 卡片要把独立订阅的主题也算进来，与 iOS 卡片口径一致。
+    /// 传言卡片要把独立订阅的主题也算进来，与 iOS 卡片口径一致。
     private var unread: Int {
         model.snapshot.items.filter { item in
             guard !item.isRead else { return false }
             if item.serviceID == service.id { return true }
-            return service.id == "ntfy" && NtfyTopic.isStandaloneServiceID(item.serviceID)
+            return service.id == "chuanyan" && ChuanyanTopic.isStandaloneServiceID(item.serviceID)
         }.count
     }
 

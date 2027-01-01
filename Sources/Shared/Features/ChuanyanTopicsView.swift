@@ -1,11 +1,10 @@
 import SwiftUI
 import ZhongmiaoCore
 
-/// ntfy 主题的浏览与订阅。
+/// 传言主题的浏览与订阅。
 ///
-/// 存在的理由：ntfy 网页版把「订阅 / 新建主题」藏在左侧抽屉里，嵌在众妙中时固定顶栏
-/// 会和系统导航栏重叠，菜单点不到。这里直接读服务器目录，点一下就订阅，完全不依赖网页 UI。
-struct NtfyTopicsView: View {
+/// 存在的理由：直接在原生里列出令牌可见的主题，点一下就订阅，不必再进传言网页版。
+struct ChuanyanTopicsView: View {
 
     @Environment(AppModel.self) private var model
 
@@ -67,15 +66,15 @@ struct NtfyTopicsView: View {
             } header: {
                 Text("服务器上的主题")
             } footer: {
-                Text("来自 GET /v1/topics，只列出服务器上已有消息的主题。点一下即订阅，不用再进 ntfy 网页版。\n当前服务器：\(serverAddressText)")
+                Text("来自 GET /api/v1/hub/topics，只列出令牌可见的主题。点一下即订阅，不用再进传言网页版。\n当前服务器：\(serverAddressText)")
             }
 
             Section {
-                if model.ntfyTopics.isEmpty {
+                if model.chuanyanTopics.isEmpty {
                     Text("还没有订阅任何主题")
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(model.ntfyTopics, id: \.self) { topic in
+                    ForEach(model.chuanyanTopics, id: \.self) { topic in
                         HStack(spacing: 10) {
                             Image(systemName: "bell.badge")
                                 .zmFont(.caption)
@@ -84,7 +83,7 @@ struct NtfyTopicsView: View {
                             Text(topic)
                             Spacer(minLength: 8)
                             Button("取消订阅", role: .destructive) {
-                                model.unsubscribeNtfyTopic(topic)
+                                model.unsubscribeChuanyanTopic(topic)
                             }
                             .buttonStyle(.borderless)
                             .zmFont(.caption)
@@ -115,13 +114,13 @@ struct NtfyTopicsView: View {
             } header: {
                 Text("新建主题")
             } footer: {
-                Text("ntfy 的主题按需创建：本地订阅立即生效，第一次往这个主题发布消息时服务器才会缓存它。只能用字母、数字、- 和 _。")
+                Text("传言的主题按需创建：本地订阅立即生效，第一次往这个主题发布消息时服务器才会缓存它。只能用字母、数字、- 和 _。")
             }
 
             Section {
-                if let ntfyService = ServiceCatalog.service(id: "ntfy") {
+                if let chuanyanService = ServiceCatalog.service(id: "chuanyan") {
                     NavigationLink {
-                        ServiceConfigView(service: ntfyService)
+                        ServiceConfigView(service: chuanyanService)
                     } label: {
                         LabeledContent {
                             Text(serverAddressText)
@@ -136,10 +135,10 @@ struct NtfyTopicsView: View {
             } header: {
                 Text("服务器")
             } footer: {
-                Text("ntfy 本身也是一个服务，地址覆盖与访问令牌统一在它的配置页里填，这里不再重复一处入口。服务端启用访问控制（auth-file）时，读主题和「标记已读」都要带令牌，且令牌需要对该主题有写权限。")
+                Text("传言本身也是一个服务，地址覆盖与访问令牌统一在它的配置页里填，这里不再重复一处入口。读取主题与消息、标记已读都要带应用令牌（至少 subscribe 权限，且令牌主题范围覆盖目标主题）。")
             }
         }
-        .navigationTitle("ntfy 主题")
+        .navigationTitle("传言主题")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -147,7 +146,7 @@ struct NtfyTopicsView: View {
             guard !hasLoaded else { return }
             await load()
         }
-        .onChange(of: model.ntfyToken) { _, _ in
+        .onChange(of: model.chuanyanToken) { _, _ in
             Task { await load() }
         }
         .refreshable {
@@ -210,21 +209,21 @@ struct NtfyTopicsView: View {
             }
 
             MacSettingsGroup(title: "已订阅", footer: subscribedFooter) {
-                if model.ntfyTopics.isEmpty {
+                if model.chuanyanTopics.isEmpty {
                     MacSettingsStackRow {
                         Text("还没有订阅任何主题")
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    ForEach(Array(model.ntfyTopics.enumerated()), id: \.element) { index, topic in
+                    ForEach(Array(model.chuanyanTopics.enumerated()), id: \.element) { index, topic in
                         MacSettingsRow(title: topic) {
                             Button("取消订阅", role: .destructive) {
-                                model.unsubscribeNtfyTopic(topic)
+                                model.unsubscribeChuanyanTopic(topic)
                             }
                             .zmPushButton(role: .destructive)
                             .accessibilityLabel("取消订阅 \(topic)")
                         }
-                        if index < model.ntfyTopics.count - 1 {
+                        if index < model.chuanyanTopics.count - 1 {
                             MacSettingsDivider()
                         }
                     }
@@ -260,29 +259,29 @@ struct NtfyTopicsView: View {
             }
 
             MacSettingsGroup(title: "服务器", footer: serverFooter) {
-                if let ntfyService = ServiceCatalog.service(id: "ntfy") {
+                if let chuanyanService = ServiceCatalog.service(id: "chuanyan") {
                     MacSettingsNavigationRow(
                         title: "服务器地址与令牌",
                         systemImage: "externaldrive.connected.to.line.below",
                         detail: serverAddressText
                     ) {
-                        ServiceConfigView(service: ntfyService)
+                        ServiceConfigView(service: chuanyanService)
                     }
                 }
             }
         }
-        .navigationTitle("ntfy 主题")
+        .navigationTitle("传言主题")
         .task {
             guard !hasLoaded else { return }
             await load()
         }
-        .onChange(of: model.ntfyToken) { _, _ in
+        .onChange(of: model.chuanyanToken) { _, _ in
             Task { await load() }
         }
     }
 
     private var serverTopicsFooter: String {
-        "来自 GET /v1/topics，只列出服务器上已有消息的主题。点一下即订阅，不用再进 ntfy 网页版。当前服务器：\(serverAddressText)"
+        "来自 GET /api/v1/hub/topics，只列出令牌可见的主题。点一下即订阅，不用再进传言网页版。当前服务器：\(serverAddressText)"
     }
 
     private var subscribedFooter: String {
@@ -290,18 +289,18 @@ struct NtfyTopicsView: View {
     }
 
     private var newTopicFooter: String {
-        "ntfy 的主题按需创建：本地订阅立即生效，第一次往这个主题发布消息时服务器才会缓存它。只能用字母、数字、- 和 _。"
+        "传言的主题按需创建：本地订阅立即生效，第一次往这个主题发布消息时服务器才会缓存它。只能用字母、数字、- 和 _。"
     }
 
     private var serverFooter: String {
-        "ntfy 本身也是一个服务，地址覆盖与访问令牌统一在它的配置页里填，这里不再重复一处入口。服务端启用访问控制（auth-file）时，读主题和「标记已读」都要带令牌，且令牌需要对该主题有写权限。"
+        "传言本身也是一个服务，地址覆盖与访问令牌统一在它的配置页里填，这里不再重复一处入口。读取主题与消息、标记已读都要带应用令牌（至少 subscribe 权限，且令牌主题范围覆盖目标主题）。"
     }
 
     private func macServerTopicRow(_ topic: String) -> some View {
-        let subscribed = model.isNtfyTopicSubscribed(topic)
+        let subscribed = model.isChuanyanTopicSubscribed(topic)
         return Button {
             guard !subscribed else { return }
-            if let error = model.subscribeNtfyTopic(topic) {
+            if let error = model.subscribeChuanyanTopic(topic) {
                 draftError = error
             } else {
                 model.toast = "已订阅 \(topic)"
@@ -330,15 +329,15 @@ struct NtfyTopicsView: View {
     #endif
 
     private var serverAddressText: String {
-        model.resolvedNtfyBase()?.absoluteString ?? "未解析，请在下方填写 ntfy 地址"
+        model.resolvedChuanyanBase()?.absoluteString ?? "未解析，请在下方填写传言地址"
     }
 
     @ViewBuilder
     private func serverTopicRow(_ topic: String) -> some View {
-        let subscribed = model.isNtfyTopicSubscribed(topic)
+        let subscribed = model.isChuanyanTopicSubscribed(topic)
         Button {
             guard !subscribed else { return }
-            if let error = model.subscribeNtfyTopic(topic) {
+            if let error = model.subscribeChuanyanTopic(topic) {
                 draftError = error
             } else {
                 model.toast = "已订阅 \(topic)"
@@ -362,7 +361,7 @@ struct NtfyTopicsView: View {
     }
 
     private func subscribeDraft() {
-        let error = model.subscribeNtfyTopic(draft)
+        let error = model.subscribeChuanyanTopic(draft)
         draftError = error
         if error == nil {
             model.toast = "已订阅 \(draft.trimmingCharacters(in: .whitespacesAndNewlines))"
@@ -374,7 +373,7 @@ struct NtfyTopicsView: View {
         guard !isLoading else { return }
         isLoading = true
         loadError = nil
-        let result = await model.loadServerNtfyTopics()
+        let result = await model.loadServerChuanyanTopics()
         switch result {
         case .success(let topics):
             serverTopics = topics

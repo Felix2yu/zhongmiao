@@ -25,7 +25,7 @@ struct ServiceScreen: View {
 
     private enum Sheet: String, Identifiable {
         case settings
-        case ntfyTopics
+        case chuanyanTopics
 
         var id: String { rawValue }
     }
@@ -129,9 +129,9 @@ struct ServiceScreen: View {
                 NavigationStack {
                     ServiceConfigView(service: service, showsDoneButton: true)
                 }
-            case .ntfyTopics:
+            case .chuanyanTopics:
                 NavigationStack {
-                    NtfyTopicsView()
+                    ChuanyanTopicsView()
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
                                 Button("完成") { self.sheet = nil }
@@ -247,11 +247,11 @@ struct ServiceScreen: View {
 
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                if service.id == "ntfy" {
+                if service.id == "chuanyan" {
                     Button {
-                        sheet = .ntfyTopics
+                        sheet = .chuanyanTopics
                     } label: {
-                        Label("浏览 ntfy 主题", systemImage: "list.bullet.rectangle")
+                        Label("浏览传言主题", systemImage: "list.bullet.rectangle")
                     }
 
                     Divider()

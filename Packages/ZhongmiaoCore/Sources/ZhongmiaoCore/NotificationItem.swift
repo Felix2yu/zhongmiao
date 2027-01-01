@@ -1,6 +1,6 @@
 import Foundation
 
-/// 统一的通知条目。来源可以是 APNs、ntfy、应用自带 JSON 流，或 WebView 内页面调用。
+/// 统一的通知条目。来源可以是 APNs、传言、应用自带 JSON 流，或 WebView 内页面调用。
 public struct NotificationItem: Codable, Identifiable, Hashable, Sendable {
 
     public enum Priority: String, Codable, Sendable, CaseIterable {
@@ -11,8 +11,8 @@ public struct NotificationItem: Codable, Identifiable, Hashable, Sendable {
         /// 时效性：可突破专注模式（需要 Time Sensitive 权限）。
         case timeSensitive
 
-        /// 映射到 ntfy 的 1–5 优先级。
-        public static func fromNtfy(_ value: Int?) -> Priority {
+        /// 映射到传言的 1–5 优先级。
+        public static func fromChuanyan(_ value: Int?) -> Priority {
             switch value ?? 3 {
             case ...2: .passive
             case 3: .active
@@ -23,12 +23,28 @@ public struct NotificationItem: Codable, Identifiable, Hashable, Sendable {
 
     public enum Source: String, Codable, Sendable {
         case apns
-        case ntfy
+        case chuanyan
         case feed
         /// 页面内 `Notification` / `showNotification` 被原生桥接管。
         case web
         /// 断线补发时补偿的历史事件。
         case replay
+
+        /// 旧账本里 ntfy 通道的条目仍然要能解码到传言来源。
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            if raw == "ntfy" {
+                self = .chuanyan
+            } else if let value = Source(rawValue: raw) {
+                self = value
+            } else {
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "未知的通知来源：\(raw)"
+                )
+            }
+        }
     }
 
     /// 去重键。跨来源、跨重启都必须稳定。
@@ -50,12 +66,12 @@ public struct NotificationItem: Codable, Identifiable, Hashable, Sendable {
     public var deliveredAt: Date?
     /// 原生侧首次拿到这条记录的时间。
     public var receivedAt: Date
-    /// ntfy 的消息 id（服务端 `id`）。标记已读时用它和服务器上的消息对上。
-    public var ntfyMessageID: String?
-    /// ntfy 的序列 id（服务端 `sequence_id`）。普通消息通常被服务端省略，此时用消息 id 兜底。
-    public var ntfySequenceID: String?
-    /// 消息所在的 ntfy 主题。标记已读的请求要发回这个主题。
-    public var ntfyTopic: String?
+    /// 传言的消息 id（服务端 `id`）。标记已读、删除时用它和服务器上的消息对上。
+    public var chuanyanMessageID: String?
+    /// 传言的序列 id（服务端 `sequence_id`）。普通消息通常被服务端省略，此时用消息 id 兜底。
+    public var chuanyanSequenceID: String?
+    /// 消息所在的传言主题。标记已读的请求要发回这个主题。
+    public var chuanyanTopic: String?
 
     public init(
         id: String,
@@ -70,9 +86,9 @@ public struct NotificationItem: Codable, Identifiable, Hashable, Sendable {
         isRead: Bool = false,
         deliveredAt: Date? = nil,
         receivedAt: Date = Date(),
-        ntfyMessageID: String? = nil,
-        ntfySequenceID: String? = nil,
-        ntfyTopic: String? = nil
+        chuanyanMessageID: String? = nil,
+        chuanyanSequenceID: String? = nil,
+        chuanyanTopic: String? = nil
     ) {
         self.id = id
         self.serviceID = serviceID
@@ -86,35 +102,86 @@ public struct NotificationItem: Codable, Identifiable, Hashable, Sendable {
         self.isRead = isRead
         self.deliveredAt = deliveredAt
         self.receivedAt = receivedAt
-        self.ntfyMessageID = ntfyMessageID
-        self.ntfySequenceID = ntfySequenceID
-        self.ntfyTopic = ntfyTopic
+        self.chuanyanMessageID = chuanyanMessageID
+        self.chuanyanSequenceID = chuanyanSequenceID
+        self.chuanyanTopic = chuanyanTopic
     }
 
-    /// 是否命中服务端广播的已读目标。
+    private enum CodingKeys: String, CodingKey {
+        case id, serviceID, title, body, createdAt, url, iconURL, priority, source
+        case isRead, deliveredAt, receivedAt
+        case chuanyanMessageID, chuanyanSequenceID, chuanyanTopic
+        /// 旧账本（ntfy 时代）的字段名，只在解码时兼容读取。
+        case legacyMessageID = "ntfyMessageID"
+        case legacySequenceID = "ntfySequenceID"
+        case legacyTopic = "ntfyTopic"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        serviceID = try container.decode(String.self, forKey: .serviceID)
+        title = try container.decode(String.self, forKey: .title)
+        body = try container.decode(String.self, forKey: .body)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        url = try container.decodeIfPresent(URL.self, forKey: .url)
+        iconURL = try container.decodeIfPresent(URL.self, forKey: .iconURL)
+        priority = try container.decodeIfPresent(Priority.self, forKey: .priority) ?? .active
+        source = try container.decodeIfPresent(Source.self, forKey: .source) ?? .feed
+        isRead = try container.decodeIfPresent(Bool.self, forKey: .isRead) ?? false
+        deliveredAt = try container.decodeIfPresent(Date.self, forKey: .deliveredAt)
+        receivedAt = try container.decodeIfPresent(Date.self, forKey: .receivedAt) ?? Date()
+        chuanyanMessageID = try container.decodeIfPresent(String.self, forKey: .chuanyanMessageID)
+            ?? container.decodeIfPresent(String.self, forKey: .legacyMessageID)
+        chuanyanSequenceID = try container.decodeIfPresent(String.self, forKey: .chuanyanSequenceID)
+            ?? container.decodeIfPresent(String.self, forKey: .legacySequenceID)
+        chuanyanTopic = try container.decodeIfPresent(String.self, forKey: .chuanyanTopic)
+            ?? container.decodeIfPresent(String.self, forKey: .legacyTopic)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(serviceID, forKey: .serviceID)
+        try container.encode(title, forKey: .title)
+        try container.encode(body, forKey: .body)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encodeIfPresent(url, forKey: .url)
+        try container.encodeIfPresent(iconURL, forKey: .iconURL)
+        try container.encode(priority, forKey: .priority)
+        try container.encode(source, forKey: .source)
+        try container.encode(isRead, forKey: .isRead)
+        try container.encodeIfPresent(deliveredAt, forKey: .deliveredAt)
+        try container.encode(receivedAt, forKey: .receivedAt)
+        try container.encodeIfPresent(chuanyanMessageID, forKey: .chuanyanMessageID)
+        try container.encodeIfPresent(chuanyanSequenceID, forKey: .chuanyanSequenceID)
+        try container.encodeIfPresent(chuanyanTopic, forKey: .chuanyanTopic)
+    }
+
+    /// 是否命中服务端「已读」目标。
     ///
-    /// 服务端用 `sequence_id` 寻址目标消息；而普通消息的 `sequence_id` 与消息 id 相同、
-    /// 在 JSON 里被省略，所以消息 id 也要认。
-    public func matchesNtfyTarget(_ targets: Set<String>) -> Bool {
-        if let sequenceID = ntfySequenceID, targets.contains(sequenceID) { return true }
-        if let messageID = ntfyMessageID, targets.contains(messageID) { return true }
+    /// 服务端用消息 id 或序列 id 寻址目标消息；普通消息的 `sequence_id` 与消息 id 相同、
+    /// 在 JSON 里被省略，所以两个都要认。
+    public func matchesChuanyanTarget(_ targets: Set<String>) -> Bool {
+        if let messageID = chuanyanMessageID, targets.contains(messageID) { return true }
+        if let sequenceID = chuanyanSequenceID, targets.contains(sequenceID) { return true }
         return false
     }
 
-    /// 标记已读请求要用的目标 id：优先序列 id，其次消息 id。
-    public var ntfyTargetID: String? {
-        NtfyActionID.targetID(sequenceID: ntfySequenceID, messageID: ntfyMessageID)
+    /// 标记已读、删除请求要用的目标 id：优先消息 id，其次序列 id。
+    public var chuanyanTargetID: String? {
+        ChuanyanActionID.targetID(sequenceID: chuanyanSequenceID, messageID: chuanyanMessageID)
     }
 
-    /// ntfy 通知点击后要定位的原生主题与消息。
-    public var ntfyNativeTarget: NativeTarget? {
-        guard source == .ntfy,
-              let topic = NtfyTopic.normalized(ntfyTopic ?? "")
+    /// 传言通知点击后要定位的原生主题与消息。
+    public var chuanyanNativeTarget: NativeTarget? {
+        guard source == .chuanyan,
+              let topic = ChuanyanTopic.normalized(chuanyanTopic ?? "")
         else { return nil }
-        if let messageID = ntfyMessageID, !messageID.isEmpty {
-            return NativeTarget(kind: "ntfy-message", identifier: "\(topic)/\(messageID)")
+        if let messageID = chuanyanMessageID, !messageID.isEmpty {
+            return NativeTarget(kind: "chuanyan-message", identifier: "\(topic)/\(messageID)")
         }
-        return NativeTarget(kind: "ntfy-topic", identifier: topic)
+        return NativeTarget(kind: "chuanyan-topic", identifier: topic)
     }
 
     /// 生成稳定去重键：优先使用服务端事件 id，否则用内容指纹。

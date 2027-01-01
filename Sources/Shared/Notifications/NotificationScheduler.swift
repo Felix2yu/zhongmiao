@@ -98,7 +98,7 @@ final class NotificationScheduler: @unchecked Sendable {
                 "serviceID": item.serviceID,
                 "url": item.url?.absoluteString ?? ""
             ]
-            if let target = item.ntfyNativeTarget {
+            if let target = item.chuanyanNativeTarget {
                 for (key, value) in NativeTargetKeys.userInfo(for: target) {
                     userInfo[key] = value
                 }

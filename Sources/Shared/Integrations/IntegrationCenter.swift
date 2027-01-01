@@ -119,7 +119,7 @@ final class IntegrationCenter {
         if let credential = secrets.credential(for: serviceID) {
             return credential
         }
-        // 迁移后的旧令牌（幕间、ntfy）仍是这两个应用的唯一凭据来源。
+        // 迁移后的旧令牌（幕间、传言）仍是这两个应用的唯一凭据来源。
         guard let key = Self.legacyKey(for: serviceID) else { return nil }
         let token = secrets.value(for: key)
         return token.isEmpty ? nil : IntegrationCredential(token: token)
@@ -133,7 +133,7 @@ final class IntegrationCenter {
     private static func legacyKey(for serviceID: String) -> SecretStore.LegacyKey? {
         switch serviceID {
         case "mujian": .mujian
-        case "ntfy": .ntfy
+        case "chuanyan": .chuanyan
         default: nil
         }
     }

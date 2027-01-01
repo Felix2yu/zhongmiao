@@ -23,16 +23,17 @@
 | 吾身 | `diarum` | P1 | 账号密码 → JWT | 按日期读日记、最近日记、搜索与场景筛选、往年今日/随机日记、月历、连续天数、媒体库与回收站 | 写/改当天正文、心情/场景/标签、插入照片、媒体恢复与回收站清理、AI 润色 | 开（21:00） |
 | 慎始 | `shenshi` | P1 | 可选 Bearer | 今日/逾期任务、搜索筛选、任务详情与子任务、清单/分组/标签、每日复盘、习惯、到期提醒、统计 | 完成任务、习惯打卡、新建/编辑/删除任务、增删与勾选子任务、增删清单/分组/标签、写入复盘、批量完成/删除 | 开（09:00） |
 | 蜂巢 | `qbhive` | P1 | 可选 Bearer | 统计、种子列表与排序、种子详情（含路径/分类/磁力）、全局限速规则、RSS 状态 | 添加下载（magnet/URL）、暂停/继续、校验、删除任务（可选删除文件）、单任务与全局限速 | 关 |
-| ntfy | `ntfy` | P1 | 可选 Bearer | 主题、时间线、消息详情、搜索、优先级筛选 | 标记已读、批量已读/删除、删除消息、发布消息 | 关 |
+| 传言 | `chuanyan` | P1 | Bearer | 主题、时间线、消息详情、搜索、优先级筛选 | 标记已读、批量已读/删除、删除消息、发布消息 | 关 |
 | 月汐 | `yuexi` | P1 | 账号密码 → 会话 | 周期倒计时、异常、通知状态、跨月记录历史、每日记录、周期统计 | 记录人/经期记录增删改、日记录入 | 开（09:00，脱敏） |
 | 拾帧集 | `bili-history` | P2 | 无 | 今日观看、历史、月度统计、热力图 | 搜索/筛选、视频详情、编辑备注、删除观看记录（按 bvid 软删） | 关 |
 | 察新 | `chaxin` | P2 | 无 | 完整仓库列表与搜索、Release、通知历史与状态筛选、未读计数 | 添加/删除仓库、暂停/恢复监控、GitHub Token、立即检查、重发失败通知 | 关 |
 | 流霞 | `liuxia` | P2 | 无 | 今日/明日朝霞晚霞、排行 | — | 关 |
 | whoami | `whoami` | 网页 | 无 | — | — | — |
 | 图切 | `tuqie` | 网页 | 可选 Basic | — | — | — |
+| 风月 | `fengyue` | 网页 | 可选 Bearer | — | — | — |
 
 whoami 的结论依赖浏览器 JS 与 Client Hints，原生请求只能看到服务端头，结论会失真；
-图切的核心是交互式切图且无持久数据。两者保留网页版。
+图切的核心是交互式切图且无持久数据；风月暂未提供原生界面。三者保留网页版。
 
 矩阵事实来源是 `IntegrationCatalog.all`，与 `ServiceCatalog.all` 一对一（`validate()` 会拦住
 缺项、重复、以及给网页版应用声明原生能力）。两者刻意分开：`ServiceCatalog` 描述「怎么访问」，
@@ -112,7 +113,7 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 ### 4.1 存储
 
 - 钥匙串 service：`im.yufei.zhongmiao.integrations`；account 是应用 id（`huozhi`）或
-  `legacy.mujian` / `legacy.ntfy` / `legacy.relay`。
+  `legacy.mujian` / `legacy.ntfy`（传言访问令牌沿用此账号）/ `legacy.relay`。
 - 值是 `IntegrationCredential` 的 JSON：`token` / `username` / `password` / `jwt` /
   `sessionCookie` / `expiresAt` / `updatedAt`。
 - 可访问性 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`，不同步 iCloud。
@@ -122,13 +123,13 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 ### 4.2 从明文迁移
 
 `LegacySecretMigration.run()` 在 `AppModel.init` 里、读取设置之前执行：用 `JSONSerialization`
-读 `zhongmiao.settings.v1` 原始 JSON，取出 `mujianToken` / `ntfyToken` / `relaySecret`，
+读 `zhongmiao.settings.v1` 原始 JSON，取出 `mujianToken` / `ntfyToken`（旧版传言令牌）/ `relaySecret`，
 写钥匙串 → 读回校验 → 从原始 JSON 删除 → 写回。单项失败只保留该项并记警告，不清空；
 钥匙串已有值时跳过，因此天然幂等。
 
-`AppSettings` 已删除这三个字段；`AppModel` 用计算属性 `mujianToken` / `ntfyToken` / `relaySecret`
+`AppSettings` 已删除这三个字段；`AppModel` 用计算属性 `mujianToken` / `chuanyanToken` / `relaySecret`
 读 `SecretStore`，`ShowStore.refresh(settings:token:)`、`buildTargets`、`pushReadStateToServer`、
-`uploadPushToken` 都改读钥匙串。设置页与 ntfy 主题页的明文输入换成 `SecretField`
+`uploadPushToken` 都改读钥匙串。设置页与传言主题页的明文输入换成 `SecretField`
 （SecureField + 已保存/未设置 + 保存/清除）。
 
 ### 4.3 状态机
@@ -147,13 +148,14 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 | 吾身 | `POST /api/v1/auth/login` → `GET /api/v1/diaries/stats?tz=` |
 | 慎始 | `GET /api/auth/status` → 需要口令则 `POST /api/auth/login`，再 `GET /api/bootstrap` |
 | 蜂巢 | `GET /api/torrents/stats` |
-| ntfy | 有令牌 `GET /v1/account`，无令牌 `GET /v1/topics` |
+| 传言 | `GET /api/v1/hub/topics`（Bearer，需要 `subscribe` 权限） |
 | 月汐 | `POST /login`（表单）→ 从 `Set-Cookie` 取会话 → `GET /api/records` |
 | 拾帧集 / 察新 / 流霞 | `GET /api/health` |
 | whoami / 图切 | `GET /api/whoami` / `GET /api/health`（仅用于连通性） |
+| 风月 | `GET /api/stats`（仅用于连通性） |
 
 保存策略是**先验证、后落库**：验证失败不会覆盖现有可用凭据。`credentialOptional` 为真的应用
-（牵丝、幕间、慎始、蜂巢、ntfy）允许空令牌保存，因为服务端不校验时令牌本来就可以为空。
+（牵丝、幕间、慎始、蜂巢）允许空令牌保存，因为服务端不校验时令牌本来就可以为空；传言必须带令牌。
 
 401 的处理：登录型应用先用钥匙串里的账号密码静默重登一次，仍失败才标 `.expired`。
 密码只进钥匙串，不进日志、不进对话。
@@ -318,7 +320,7 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 | 吾身 | `/diaries/by-date/{date}`、`/diaries/recent`、`/diaries/search?q=`、`/diaries/stats?tz=`、`/diaries/exists?start=&end=`（月历） | `POST /diaries {date, content}` 写正文 |
 | 慎始 | `/api/tasks?smart=&q=&status=&priority=&date=&limit=`、`/api/tasks/{id}`（详情含子任务/关联/标签）、`/habits`、`/reminders/due`、`/stats` | `POST /api/tasks/{id}/done {completed}`（幂等，不用 `/toggle`）、习惯打卡、`POST /api/tasks/{id}/subtasks`、`PATCH|DELETE /api/subtasks/{id}` |
 | 蜂巢 | `/api/torrents/stats`、`/api/torrents`（含 save_path/content_path/tracker 等）、`/api/torrents/{hash}/limit`、`/api/rss/status` | `perform(action:hash:)`：暂停/继续/校验；`setUploadLimit`：单任务上传限速 |
-| ntfy | `/v1/topics`、`/{topic}/json?poll=1&since=7d`、`/v1/search` | `GET /{topic}/{ids}/read`（≤50/批，非法 id 先剔除）、删除消息 |
+| 传言 | `/api/v1/hub/topics`、`/api/v1/hub/topics/{topic}/messages?since_time=&after=&limit=`、`/api/v1/hub/messages?q=` | `POST /api/v1/messages/batch`（`action:"read"`，≤200/批）、`DELETE /api/v1/hub/topics/{topic}/messages/{id}`、`POST /api/v1/hub/topics/{topic}/messages` |
 | 月汐 | `/api/notification/status`、`/api/anomaly`、`/api/stats`（按人聚合的周期统计） | —（只给倒计时，详情留网页版） |
 | 拾帧集 | `view_at` 用 epoch 秒；`/api/history/all`、`/api/history/search`、`/api/viewing/monthly-stats`、`/api/daily/daily-count` | — |
 | 察新 | `/api/repos`、`/api/notifications`（limit 20）；`0001-01-01` 按「无」处理 | —（不调 `/api/settings`，会漏 GitHub Token） |
@@ -423,7 +425,7 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
   凭据状态点、置顶/隐藏/通知标记。不再有按 P0/P1/P2 分组的第二个列表。
 - 单个服务页（`ServiceConfigView`）：地址覆盖、鉴权凭据、可读/可写清单、保存并验证、清除凭据、
   过期时间与最近验证时间、通知通道、本地提醒、首页显示、打开原生页/网页版、
-  「优先使用网页版」开关，以及「哪些高级操作仍在网页版」的说明。幕间令牌与 ntfy 地址令牌
+  「优先使用网页版」开关，以及「哪些高级操作仍在网页版」的说明。幕间令牌与传言地址令牌
   也在这里——它们就是各自服务的凭据，不再有第二个输入框。
 - 原生页在未配置或失效时只挂内联横幅，不锁死页面：下方仍可看缓存、可跳网页版。
 
@@ -432,7 +434,7 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 ### 自动化
 
 ```bash
-cd Packages/ZhongmiaoCore && swift test          # 204 个用例，含接入注册表/路由/信封/提醒/时间解析/草稿
+cd Packages/ZhongmiaoCore && swift test          # 208 个用例，含接入注册表/路由/信封/提醒/时间解析/草稿
 cd ../.. && xcodegen generate
 xcodebuild -project Zhongmiao.xcodeproj -scheme Zhongmiao -sdk iphonesimulator \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
@@ -483,8 +485,8 @@ xcodebuild test -project Zhongmiao.xcodeproj -scheme ZhongmiaoUITests \
 ### 关键回归
 
 - **迁移**：写入含三个旧密钥的设置 JSON → 启动 → 确认 `UserDefaults` 无明文、钥匙串有值、
-  ntfy/中继/幕间仍正常。抽查：
-  `security find-generic-password -s im.yufei.zhongmiao.integrations -a legacy.ntfy -w`
+  传言/中继/幕间仍正常。抽查：
+  `security find-generic-password -s im.yufei.zhongmiao.integrations -a legacy.ntfy -w`（传言沿用此账号）
   （不要把值贴进日志）。
 - **货殖超时**：本地反代转发 POST 后返回 504 → 只产生一条流水、界面进「结果未知」、
   核对后能找到、不会自动重发。
@@ -501,8 +503,8 @@ xcodebuild test -project Zhongmiao.xcodeproj -scheme ZhongmiaoUITests \
 - **牵丝失败形态**：未配置 Token 时未知 `/api` 路径可能回 SPA HTML，必须识别成 `.notJSON`。
 - **月汐服务端越权**：`/record/edit`、`/api/daily/` 等存在 IDOR；原生写入已收敛到
   校验对象归属的 JSON 接口，旧表单端点不再使用。公开部署前仍需单独修后端。
-- **ntfy 暴露面**：该 fork 的 `/v1/topics` 与 `/v1/search` 未做鉴权，建议在 Nginx 限制；
-  原生不扩大暴露面。
+- **传言鉴权**：旧版 ntfy fork 的 `/v1/topics` 与 `/v1/search` 未做鉴权；传言已统一要求
+  Bearer 令牌，并支持按 `subscribe` 权限与 `topic_patterns` 收敛可见范围。原生不扩大暴露面。
 - **破坏性操作**：蜂巢删文件、图切导出一律留在网页版；月汐删记录、拾帧删记录与察新删仓库虽已原生，
   但都要二次确认（拾帧为软删不可恢复，察新可能顺带取消 GitHub star）。
 - **图片上传**：统一走 `ImageTranscoder` 转 JPEG；后端对单文件大小有上限（青野/幕间 8MB、吾身 50MB），

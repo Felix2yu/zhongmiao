@@ -7,7 +7,7 @@
 
 众妙是 iOS 27+ / macOS 27+ 的原生壳应用（SwiftUI + WebKit，Swift 6.4，XcodeGen 生成工程）：
 把 `~/Git` 下的自建 Go 服务收进一个入口，提供原生接入（部分应用直接读写 HTTP API）、统一通知链路
-（页面桥接 / ntfy 轮询 / APNs 中继与去重账本）、离线缓存、服务诊断与本地提醒。零第三方 Swift 库；
+（页面桥接 / 传言轮询 / APNs 中继与去重账本）、离线缓存、服务诊断与本地提醒。零第三方 Swift 库；
 核心逻辑在本地包 `Packages/ZhongmiaoCore`。无 Docker 镜像：`docker` 目标按 `NO_DOCKER` 豁免；
 CI 走 `xcode-27` runner（自建 `.github/workflows/ci.yml`），`ci_exempt` 已登记。
 
@@ -48,7 +48,7 @@ make clean        # 删除 .build
 - 凭据只存 Keychain（`AfterFirstUnlockThisDeviceOnly`），日志不落令牌；测试与示例里不写真实域名/口令。
 - `docs/INTEGRATIONS.md` 记录的接入矩阵与降级规则是产品契约：改某个应用的读写能力时同步更新文档与测试。
 - 语言：中文文案为主、界面支持中英（`defaultLocalization: zh-Hans`）；新增文案走 `.strings`/本地化资源，不硬编码双层文案。
-- 服务端配置（域名、令牌、ntfy 主题）由用户在设置里填；仓库内只保留占位。
+- 服务端配置（域名、令牌、传言主题）由用户在设置里填；仓库内只保留占位。
 
 ## 改动后自查
 

@@ -34,7 +34,7 @@ PWA 在 iOS 上最弱的事情上补强；对有稳定 HTTP API 的应用，再�
 │ SecretStore → KeychainStore（同步，失败即报错，绝不落明文）   │
 ├──────────────────────────────────────────────────────────┤
 │ ZhongmiaoCore（纯 Foundation，可单测）                      │
-│   服务注册表 · 地址解析 · 账本与游标 · ntfy/feed 解析         │
+│   服务注册表 · 地址解析 · 账本与游标 · 传言/feed 解析         │
 │   接入矩阵 · 分流规则 · 提醒预算 · 时间解析 · 记账草稿         │
 │   退避策略 · 导航同源策略 · 健康分类                        │
 └──────────────────────────────────────────────────────────┘
@@ -123,7 +123,7 @@ draft → submitting → confirmed
 new Notification() ─┐
 showNotification() ─┴→ WebBridgeHandler → Engine.ingest ─→ 账本 → Scheduler → 系统通知
                                                        ↑
-ntfy /{topic}/json?poll=1&since=… ──→ FeedClients ─────┤
+GET /api/v1/hub/topics/{topic}/messages?since_time=… ──→ FeedClients ─────┤
 GET /api/notifications?since=…     ──→ FeedClients ─────┤
 GET /v1/events?since=… (中继)       ──→ FeedClients ─────┘
 APNs（App 被杀死时）────────────────────────────────→ 系统通知
@@ -132,7 +132,7 @@ APNs（App 被杀死时）──────────────────
 关键点：
 
 1. **统一账本**：三条通道的事件都进 `NotificationLedger`，用同一个键去重。
-2. **游标按通道独立**：`服务|feed`、`服务|ntfy`、`服务|relay` 各自推进，互不影响。
+2. **游标按通道独立**：`服务|feed`、`服务|chuanyan`、`服务|relay` 各自推进，互不影响。
 3. **未投递 ≠ 丢失**：没有通知权限或离线时只入库不投递，`pendingDelivery` 保留，授权/重连后补发。
 4. **投递标识符 = 事件键**：重复投递会替换同一条系统通知，而不是堆叠。
 
@@ -146,7 +146,7 @@ APNs（App 被杀死时）──────────────────
 | 凭据 | 钥匙串（service `im.yufei.zhongmiao.integrations`） | `IntegrationCredential` 的 JSON，`AfterFirstUnlockThisDeviceOnly`，不同步 iCloud |
 | 接入偏好 | `UserDefaults`（key `zhongmiao.integrations.v1`） | 逐应用的原生开关、优先网页版、提醒开关与时刻；逐字段 `decodeIfPresent` |
 | 接入快照 | `Application Support/Zhongmiao/integrations/<id>.json` | `fetchedAt` + payload，原子写，损坏留档 `.corrupt-*.json`，排除备份 |
-| ntfy 独立订阅 | `UserDefaults`（key `zhongmiao.ntfy.topics.v1`） | 字符串数组；与设置分开存，避免设置结构演进时整份解码失败 |
+| 传言独立订阅 | `UserDefaults`（key `zhongmiao.chuanyan.topics.v1`，兼容读取旧 `zhongmiao.ntfy.topics.v1`） | 字符串数组；与设置分开存，避免设置结构演进时整份解码失败 |
 | 通知账本 | `Application Support/Zhongmiao/ledger.json` | 上限默认 500 条，原子写；损坏时留档 `ledger.corrupt-*.json` |
 | 网页数据 | `WKWebsiteDataStore.default()` | Cookie、localStorage、Service Worker 缓存都在这；清除会退出登录 |
 | 下载 | `Documents/下载` | 同名自动加序号，不覆盖 |
@@ -157,7 +157,7 @@ APNs（App 被杀死时）──────────────────
 ## 网页视口
 
 内嵌页面不要用 `viewport-fit=cover`：它会让页面视口延伸到状态栏和导航栏下面，
-页面里 `position: fixed` 的顶栏（例如 ntfy 的汉堡菜单）会被系统导航栏压住、点不到。
+页面里 `position: fixed` 的顶栏（例如传言/ntfy 的汉堡菜单）会被系统导航栏压住、点不到。
 注入脚本会把页面已有的 `cover` 改写成 `auto`，固定顶栏因此落在导航栏下方。
 
 iOS 26 的悬浮 Tab 栏会占住底部，`.bottomBar` 工具栏不会顶替它、直接被丢掉。

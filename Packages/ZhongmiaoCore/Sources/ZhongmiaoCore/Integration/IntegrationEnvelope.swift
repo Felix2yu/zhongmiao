@@ -83,6 +83,12 @@ public enum IntegrationEnvelope {
             if let error = object["error"] as? String, !error.isEmpty {
                 return error
             }
+            // 传言等服务的错误体是 `{"error":{"code":"...","message":"..."}}`。
+            if let nested = object["error"] as? [String: Any],
+               let message = nested["message"] as? String,
+               !message.isEmpty {
+                return message
+            }
             if let message = object["msg"] as? String, !message.isEmpty {
                 return message
             }

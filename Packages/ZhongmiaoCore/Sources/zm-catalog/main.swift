@@ -23,7 +23,7 @@ struct Record: Encodable {
     let port: Int?
     let path: String
     let feedPath: String?
-    let ntfyTopic: String?
+    let chuanyanTopic: String?
     let offline: Bool
 }
 
@@ -39,7 +39,7 @@ let records = ServiceCatalog.all.map { service in
         port: service.defaultPort,
         path: service.path,
         feedPath: service.notificationFeedPath,
-        ntfyTopic: service.ntfyTopic,
+        chuanyanTopic: service.chuanyanTopic,
         offline: service.kind.isOfflineCapable
     )
 }

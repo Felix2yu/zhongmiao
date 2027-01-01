@@ -24,7 +24,7 @@ python3 deploy/nginx/gen_nginx.py --domain example.com      # 换成你的域名
 docker exec nginx nginx -t && docker exec nginx nginx -s reload
 ```
 
-产物：`deploy/nginx/zhongmiao.conf`，包含 14 个服务的「HTTP→HTTPS 跳转 + HTTPS 反代」以及一段可选的中继配置。
+产物：`deploy/nginx/zhongmiao.conf`，包含 15 个服务的「HTTP→HTTPS 跳转 + HTTPS 反代」以及一段可选的中继配置。
 
 ## 二、Nginx 在哪，决定用哪种模式
 
@@ -54,7 +54,7 @@ python3 deploy/nginx/gen_nginx.py --domain example.com --mode host
 /etc/nginx/certs/privkey.pem
 ```
 
-14 个服务对应 14 个子域名，建议直接用**通配符证书**（`*.example.com`）：
+15 个服务对应 15 个子域名，建议直接用**通配符证书**（`*.example.com`）：
 
 ```bash
 # acme.sh + DNS API（无需 80 端口验证，适合内网）
@@ -65,7 +65,7 @@ acme.sh --issue --dns dns_ali -d example.com -d '*.example.com'
 
 ## 四、中继（可选，但推荐）
 
-没有它也能用：页面内通知、ntfy、通知流轮询都不依赖服务器。
+没有它也能用：页面内通知、传言、通知流轮询都不依赖服务器。
 它的价值是「App 被杀掉时也能立刻收到」，以及在 `/v1/events` 里保留 7 天供补发。
 
 ```yaml
@@ -114,7 +114,7 @@ docker run -d --name zm-push -v zm-push-data:/data -e ZM_SECRET=... zm-push
 docker exec nginx nginx -t
 
 # 逐个域名探活（HTTP 应 301，HTTPS 应 200/302/401）
-for h in shenshi mujian bili liuxia tuqie huozhi diarum qingye chaxin qiansi yuexi ntfy qbhive whoami; do
+for h in shenshi mujian bili liuxia tuqie fengyue huozhi diarum qingye chaxin qiansi yuexi chuanyan qbhive whoami; do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 "https://$h.example.com/")
   echo "$h.example.com -> $code"
 done
@@ -131,7 +131,7 @@ done
 | 某个应用 404 / 白屏 | 用了子路径反代，但 SPA 把资源写成根绝对路径 | 改用子域名模式 |
 | 上传图片 413 | 请求体超过 `client_max_body_size` | 配置里已设 64m，仍不够就改大 |
 | 实时功能不工作 | 少了 WebSocket 升级头 | 已配 `Upgrade` + `map $connection_upgrade` |
-| ntfy 流式响应被截断 | 代理缓冲 | 已对 ntfy 关掉 `proxy_buffering` |
+| 传言流式响应被截断 | 代理缓冲 | 已对传言关掉 `proxy_buffering` |
 | 改了配置但页面还是旧的 | Service Worker 命中旧缓存 | App 内下拉刷新 / 「强制刷新」，或清站点数据 |
 | 证书告警 | 自签或链不全 | 用完整链 `fullchain.pem`，别只给域名证书 |
 

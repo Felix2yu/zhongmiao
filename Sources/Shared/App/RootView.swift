@@ -117,7 +117,7 @@ struct RootView: View {
     private func destination(for route: AppModel.Route) -> some View {
         if let service = ServiceCatalog.service(id: route.serviceID), let url = model.url(for: route) {
             let preference = model.integrations.preference(for: service.id)
-            let destination = route.target?.kind.hasPrefix("ntfy-") == true
+            let destination = route.target?.kind.hasPrefix("chuanyan-") == true
                 ? IntegrationDestination.native
                 : IntegrationRouter.resolve(
                     serviceID: service.id,

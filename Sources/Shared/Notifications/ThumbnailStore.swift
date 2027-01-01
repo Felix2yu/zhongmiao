@@ -16,7 +16,7 @@ actor ThumbnailStore {
     enum Namespace: String, Sendable {
         /// 演出封面。
         case shows = "show-covers"
-        /// 通用通知（feed / ntfy / 中继）的图标。
+        /// 通用通知（feed / 传言 / 中继）的图标。
         case notifications = "notification-icons"
     }
 

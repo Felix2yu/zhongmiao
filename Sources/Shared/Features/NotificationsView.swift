@@ -55,7 +55,7 @@ struct NotificationsView: View {
                     EmptyStateView(
                         symbol: "bell.slash",
                         title: "还没有通知",
-                        message: "应用的通知、ntfy 告警、以及页面内的提醒都会汇总到这里。离线期间收到的会在恢复网络后补发。还没配数据源的，可到「设置 → ntfy 主题」浏览服务器主题并一键订阅。",
+                        message: "应用的通知、传言消息、以及页面内的提醒都会汇总到这里。离线期间收到的会在恢复网络后补发。还没配数据源的，可到「设置 → 传言主题」浏览服务器主题并一键订阅。",
                         actionTitle: model.authorization == .notDetermined ? "开启通知" : nil,
                         action: model.authorization == .notDetermined ? {
                             Task { await model.requestNotificationPermission() }
@@ -278,7 +278,7 @@ struct NotificationsView: View {
 
     // MARK: - 数据
 
-    /// 筛选菜单的条目：应用与独立订阅的 ntfy 主题统一按来源 id 展示。
+    /// 筛选菜单的条目：应用与独立订阅的传言主题统一按来源 id 展示。
     private struct SourceEntry: Identifiable, Hashable {
         let id: String
         let name: String

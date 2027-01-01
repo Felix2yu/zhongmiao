@@ -88,8 +88,8 @@ public struct ServiceDefinition: Codable, Identifiable, Hashable, Sendable {
     /// `GET <路径>?since=<ISO8601>&limit=<n>` 时才填：填一个不存在的路径会让每轮同步
     /// 多出 3 次 404（`withRetry` 重试），并挡住推送中继的兜底拉取。
     public var notificationFeedPath: String?
-    /// 若该应用把事件投递到 ntfy 主题，这里填主题名。
-    public var ntfyTopic: String?
+    /// 若该应用把事件投递到传言主题，这里填主题名。
+    public var chuanyanTopic: String?
     /// 是否默认纳入通知同步（前台与后台都受同一开关约束）。
     public var notificationsEnabledByDefault: Bool
 
@@ -107,7 +107,7 @@ public struct ServiceDefinition: Codable, Identifiable, Hashable, Sendable {
         subdomain: String? = nil,
         absoluteURL: String? = nil,
         notificationFeedPath: String? = nil,
-        ntfyTopic: String? = nil,
+        chuanyanTopic: String? = nil,
         notificationsEnabledByDefault: Bool = false
     ) {
         self.id = id
@@ -123,7 +123,7 @@ public struct ServiceDefinition: Codable, Identifiable, Hashable, Sendable {
         self.subdomain = subdomain
         self.absoluteURL = absoluteURL
         self.notificationFeedPath = notificationFeedPath
-        self.ntfyTopic = ntfyTopic
+        self.chuanyanTopic = chuanyanTopic
         self.notificationsEnabledByDefault = notificationsEnabledByDefault
     }
 

@@ -9,15 +9,22 @@ final class SecretStore {
 
     enum LegacyKey: String, CaseIterable, Sendable {
         case relay
-        case ntfy
+        case chuanyan
         case mujian
 
-        var account: String { "legacy.\(rawValue)" }
+        var account: String {
+            switch self {
+            case .relay: "legacy.relay"
+            // 沿用旧版 ntfy 的钥匙串账号，升级后已填的令牌不用重新输入。
+            case .chuanyan: "legacy.ntfy"
+            case .mujian: "legacy.mujian"
+            }
+        }
 
         var title: String {
             switch self {
             case .relay: "推送中继共享密钥"
-            case .ntfy: "ntfy 访问令牌"
+            case .chuanyan: "传言访问令牌"
             case .mujian: "幕间访问令牌"
             }
         }

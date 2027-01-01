@@ -91,8 +91,8 @@ struct NativeServiceScreen: View {
                     definition: definition,
                     center: model.integrations
                 )
-            case "ntfy":
-                NtfyScreen(
+            case "chuanyan":
+                ChuanyanScreen(
                     service: service,
                     baseURL: url,
                     definition: definition,

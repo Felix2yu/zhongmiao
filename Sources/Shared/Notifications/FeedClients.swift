@@ -5,7 +5,8 @@ import ZhongmiaoCore
 ///
 /// 三条通道互补：
 /// - **feed**：应用自己实现的 `GET /api/notifications?since=…`（首选，语义最准）。
-/// - **ntfy**：自托管 ntfy 的 `/{topic}/json?poll=1&since=…`，零改造即可接告警类事件。
+/// - **chuanyan**：传言的中枢消息接口 `GET /api/v1/hub/topics/{topic}/messages`，
+///   按 `since_time` 补拉，零改造即可接告警类事件。
 /// - **relay**：自建推送中继的历史事件接口，用于 APNs 已推过但 App 没收到时的补发。
 struct FeedClients: Sendable {
 
@@ -18,6 +19,16 @@ struct FeedClients: Sendable {
         let status: Int
         let url: URL
         var description: String { "HTTP \(status)" }
+    }
+
+    private struct BatchReadBody: Encodable {
+        let ids: [String]
+        let action: String
+    }
+
+    private struct BatchCounts: Decodable {
+        let updated: Int
+        let failed: Int
     }
 
     var session: URLSession = {
@@ -69,12 +80,17 @@ struct FeedClients: Sendable {
         _ url: URL,
         headers: [String: String] = [:],
         method: String = "GET",
+        body: Data? = nil,
         timeout: TimeInterval = 15
     ) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         for (key, value) in headers {
             request.setValue(value, forHTTPHeaderField: key)
         }
@@ -127,201 +143,189 @@ struct FeedClients: Sendable {
         return false
     }
 
-    // MARK: - ntfy 主题目录
+    /// 拼接保留 base 路径前缀的接口地址（地址解析可能是子路径模式）。
+    private func endpoint(base: URL, path: String, query: [URLQueryItem] = []) -> URL? {
+        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        let basePath = components.path.hasSuffix("/")
+            ? String(components.path.dropLast())
+            : components.path
+        let suffix = path.hasPrefix("/") ? path : "/" + path
+        components.path = basePath + suffix
+        components.queryItems = query.isEmpty ? nil : query
+        return components.url
+    }
 
-    /// 服务器上有缓存消息的主题。`GET /v1/topics` 不要求鉴权，返回 `{"topics":["a","b"]}`。
+    /// 传言的鉴权头。hub 接口与批量已读都要求携带应用令牌。
+    private func chuanyanAuthHeaders(token: String?) -> [String: String] {
+        let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? [:] : ["Authorization": "Bearer \(trimmed)"]
+    }
+
+    // MARK: - 传言主题目录
+
+    /// 令牌可见的主题。`GET /api/v1/hub/topics` 返回 `{"data":{"topics":[...]}}`。
     ///
-    /// 这是「浏览服务器主题、一键订阅」的数据源：不依赖 ntfy 网页版，内嵌页面里
-    /// 顶部菜单被遮挡时也能正常加主题。
-    func fetchNtfyTopics(base: URL, token: String? = nil) async throws -> [String] {
+    /// 这是「浏览服务器主题、一键订阅」的数据源：不依赖传言网页版。
+    /// 接口需要带应用令牌（至少 subscribe 权限，且令牌的主题范围覆盖目标主题）。
+    func fetchChuanyanTopics(base: URL, token: String? = nil) async throws -> [String] {
         struct TopicPage: Decodable {
-            var topics: [String]
+            var topics: [ChuanyanTopicInfo]
+        }
+        guard let url = endpoint(base: base, path: "/api/v1/hub/topics") else {
+            throw URLError(.badURL)
         }
         let payload = try await withRetry(attempts: 2) {
-            try await data(base.appendingPathComponent("v1/topics"), headers: ntfyAuthHeaders(token: token))
+            try await data(url, headers: chuanyanAuthHeaders(token: token))
         }
-        let page = try JSONDecoder().decode(TopicPage.self, from: payload)
+        let body = try IntegrationEnvelope.unwrapCode(payload)
+        let page: TopicPage
+        do {
+            page = try JSONDecoder().decode(TopicPage.self, from: body)
+        } catch {
+            throw IntegrationAPIError.decoding("传言主题：\(error.localizedDescription)")
+        }
         var seen = Set<String>()
-        return page.topics.compactMap { NtfyTopic.normalized($0) }
+        return page.topics.compactMap { ChuanyanTopic.normalized($0.name) }
             .filter { seen.insert($0).inserted }
     }
 
-    // MARK: - ntfy
+    // MARK: - 传言
 
-    /// 一次 ntfy 轮询的结果。
-    struct NtfyPollResult: Sendable {
+    /// 一次传言轮询的结果。
+    struct ChuanyanPollResult: Sendable {
         /// 可投递的真实消息。
         var items: [NotificationItem] = []
-        /// 服务端广播的「已读」目标（消息 id 或序列 id）。
+        /// 服务端已标记已读的目标（消息 id 或序列 id）。
         var clearedTargets: [String] = []
-        /// 本批消息（含动作事件）的最新时间，用来推进游标。
+        /// 本批消息的最新时间，用来推进游标。
         var newestAt: Date?
     }
 
     /// 标记已读请求的结果。
-    enum NtfyReadOutcome: Sendable, Equatable {
+    enum ChuanyanReadOutcome: Sendable, Equatable {
         /// 服务端已接受。
         case accepted
-        /// 目标已不在服务端（404）：想达到的状态已经成立。
+        /// 目标已不在服务端（404 / 全部 failed）：想达到的状态已经成立。
         case notFound
-        /// 服务端拒绝写入（401/403）：缺令牌或没有该主题的写权限，重试没有意义。
+        /// 服务端拒绝写入（401/403）：缺令牌或没有该主题的权限，重试没有意义。
         case rejected(status: Int)
         /// 网络错误、429、5xx：可以稍后重试。
         case failed
     }
 
-    /// 拉一轮 ntfy 主题。
+    /// 拉一轮传言主题：`GET /api/v1/hub/topics/{topic}/messages`。
     ///
-    /// 除了普通消息，流里还可能夹着服务端广播的动作事件：`message_clear` 表示
-    /// 「别处把这条消息标记为已读」，`message_delete` 表示消息已被删除。
-    func fetchNtfy(
+    /// 按游标时间做 `since_time` 过滤，再用 `after`/`next` 翻页补齐窗口内的全部消息；
+    /// 消息上的 `read` 标志用于把别处的已读状态同步到本地。
+    func fetchChuanyan(
         base: URL,
         topic: String,
         serviceID: String,
         since: Date,
         token: String? = nil
-    ) async throws -> NtfyPollResult {
+    ) async throws -> ChuanyanPollResult {
         let trimmedTopic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTopic.isEmpty else { return NtfyPollResult() }
+        guard !trimmedTopic.isEmpty else { return ChuanyanPollResult() }
 
-        var components = URLComponents(
-            url: base.appendingPathComponent(trimmedTopic).appendingPathComponent("json"),
-            resolvingAgainstBaseURL: true
-        )
-        components?.queryItems = [
-            URLQueryItem(name: "poll", value: "1"),
-            URLQueryItem(name: "since", value: NtfyStreamDecoder.sinceParameter(since))
-        ]
-        guard let url = components?.url else { throw URLError(.badURL) }
-
-        let payload = try await withRetry {
-            try await data(url, headers: ntfyAuthHeaders(token: token))
-        }
-        guard !payload.isEmpty else { return NtfyPollResult() }
-        var buffer = String(decoding: payload, as: UTF8.self)
-        if !buffer.hasSuffix("\n") { buffer += "\n" }
-        let messages = NtfyStreamDecoder.drain(buffer: &buffer)
-
-        var result = NtfyPollResult()
+        let sinceTime = ChuanyanTime.sinceParameter(since)
+        let pageSize = 200
+        var result = ChuanyanPollResult()
         var newest: Date?
         var cleared = Set<String>()
-        for message in messages {
-            if let time = message.time {
-                let date = Date(timeIntervalSince1970: TimeInterval(time))
-                if newest == nil || date > newest! { newest = date }
+        var after = 0
+
+        for _ in 0..<5 {
+            guard let url = endpoint(
+                base: base,
+                path: "/api/v1/hub/topics/\(trimmedTopic)/messages",
+                query: [
+                    URLQueryItem(name: "since_time", value: sinceTime),
+                    URLQueryItem(name: "after", value: String(after)),
+                    URLQueryItem(name: "limit", value: String(pageSize))
+                ]
+            ) else { throw URLError(.badURL) }
+
+            let payload = try await withRetry {
+                try await data(url, headers: chuanyanAuthHeaders(token: token))
             }
-            // 已读事件不投递成通知，只用来把本地条目标成已读。
-            if message.isClearEvent, let target = message.actionTargetID {
-                cleared.insert(target)
-                continue
+            let body = try IntegrationEnvelope.unwrapCode(payload)
+            let page: ChuanyanMessagePage
+            do {
+                page = try JSONDecoder().decode(ChuanyanMessagePage.self, from: body)
+            } catch {
+                throw IntegrationAPIError.decoding("传言消息：\(error.localizedDescription)")
             }
-            if let item = message.notificationItem(serviceID: serviceID, fallbackURL: base) {
-                result.items.append(item)
+
+            for message in page.messages {
+                if let time = message.time {
+                    let date = Date(timeIntervalSince1970: TimeInterval(time))
+                    if newest == nil || date > newest! { newest = date }
+                }
+                if message.isRead,
+                   let target = ChuanyanActionID.targetID(sequenceID: message.sequenceID, messageID: message.id) {
+                    cleared.insert(target)
+                }
+                if let item = message.notificationItem(serviceID: serviceID, fallbackURL: base) {
+                    result.items.append(item)
+                }
             }
+
+            let next = page.next ?? 0
+            if page.messages.count < pageSize || next <= after { break }
+            after = next
         }
+
         result.clearedTargets = Array(cleared)
         result.newestAt = newest
         return result
     }
 
-    /// 告诉服务端「这些消息已读」：`GET {base}/{topic}/{id1,id2,…}/read`。
+    /// 告诉服务端「这些消息已读」：`POST /api/v1/messages/batch`，`{"ids":[...],"action":"read"}`。
     ///
-    /// 服务端把它变成一条 `message_clear` 广播，网页版与其它设备都会跟着把消息标成已读；
-    /// 众妙自己下一轮轮询也会收到这条回声（幂等，不会重复计数）。
+    /// 服务端按主题范围逐条校验令牌权限；整批全被主题范围挡下时返回 403，
+    /// 本地据此记下拒绝状态，不再用同一令牌反复重试。
     ///
     /// 本地已读状态已经落库，这里只是尽力而为：失败不影响本地，只会让服务端落后。
-    func markNtfyRead(
+    func markChuanyanRead(
         base: URL,
-        topic: String,
         ids: [String],
         token: String? = nil
-    ) async -> NtfyReadOutcome {
-        let chunks = NtfyActionID.chunks(ids)
+    ) async -> ChuanyanReadOutcome {
+        let chunks = ChuanyanActionID.chunks(ids)
         guard !chunks.isEmpty else { return .accepted }
+        guard let url = endpoint(base: base, path: "/api/v1/messages/batch") else { return .failed }
+
+        var outcome: ChuanyanReadOutcome = .accepted
         for chunk in chunks {
-            let outcome = await markNtfyReadChunk(base: base, topic: topic, ids: chunk, token: token)
-            switch outcome {
-            case .accepted, .notFound:
-                continue
-            case .rejected:
-                return outcome
-            case .failed:
-                // 上游 ntfy 的路由只认单个 id，批量形态会 404；这时降级逐个标记。
-                if chunk.count > 1 {
-                    return await markNtfyReadOneByOne(base: base, topic: topic, ids: chunk, token: token)
-                }
-                return outcome
-            }
-        }
-        return .accepted
-    }
-
-    /// 逐个标记已读（上游 ntfy 只认单个 id 的路由）。
-    private func markNtfyReadOneByOne(
-        base: URL,
-        topic: String,
-        ids: [String],
-        token: String?
-    ) async -> NtfyReadOutcome {
-        var worst: NtfyReadOutcome = .accepted
-        for id in ids {
-            let outcome = await markNtfyReadChunk(base: base, topic: topic, ids: [id], token: token)
-            switch outcome {
-            case .accepted, .notFound:
-                continue
-            case .rejected:
-                return outcome
-            case .failed:
-                worst = .failed
-            }
-        }
-        return worst
-    }
-
-    /// `GET {base}/{topic}/{ids}/read`。
-    private func markNtfyReadChunk(
-        base: URL,
-        topic: String,
-        ids: [String],
-        token: String?
-    ) async -> NtfyReadOutcome {
-        guard let url = actionURL(base: base, topic: topic, ids: ids, suffix: "read") else {
-            return .failed
-        }
-        do {
-            let (_, response) = try await rawResponse(url, headers: ntfyAuthHeaders(token: token))
-            switch response.statusCode {
-            case 200..<300:
-                return .accepted
-            case 404:
-                // 主题或消息已经不在服务端：想达到的状态已经成立。
-                return .notFound
-            case 401, 403:
-                return .rejected(status: response.statusCode)
-            default:
+            guard let body = try? JSONEncoder().encode(BatchReadBody(ids: chunk, action: "read")) else {
                 return .failed
             }
-        } catch {
-            return .failed
+            do {
+                let (data, response) = try await rawResponse(
+                    url,
+                    headers: chuanyanAuthHeaders(token: token),
+                    method: "POST",
+                    body: body
+                )
+                switch response.statusCode {
+                case 200..<300:
+                    if let payload = try? IntegrationEnvelope.unwrapCode(data),
+                       let counts = try? JSONDecoder().decode(BatchCounts.self, from: payload),
+                       counts.updated == 0, counts.failed > 0 {
+                        outcome = .notFound
+                    }
+                case 404:
+                    return .notFound
+                case 401, 403:
+                    return .rejected(status: response.statusCode)
+                default:
+                    outcome = .failed
+                }
+            } catch {
+                outcome = .failed
+            }
         }
-    }
-
-    /// 拼出 `/{topic}/{ids}/{suffix}` 形式的路径，保留 base 里的路径前缀。
-    ///
-    /// 不能用 `appendingPathComponent` —— 它会把 id 之间的逗号和分隔符一起编码掉。
-    private func actionURL(base: URL, topic: String, ids: [String], suffix: String) -> URL? {
-        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
-        let basePath = components.path.hasSuffix("/")
-            ? String(components.path.dropLast())
-            : components.path
-        components.path = "\(basePath)/\(topic)/\(ids.joined(separator: ","))/\(suffix)"
-        return components.url
-    }
-
-    /// ntfy 的鉴权头。服务端开了访问控制时，读和写都要带令牌。
-    private func ntfyAuthHeaders(token: String?) -> [String: String] {
-        let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? [:] : ["Authorization": "Bearer \(trimmed)"]
+        return outcome
     }
 
     // MARK: - 通用 feed

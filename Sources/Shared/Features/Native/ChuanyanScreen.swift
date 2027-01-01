@@ -1,7 +1,7 @@
 import SwiftUI
 import ZhongmiaoCore
 
-struct NtfyScreen: View {
+struct ChuanyanScreen: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.nativeTarget) private var nativeTarget
@@ -10,10 +10,10 @@ struct NtfyScreen: View {
     let baseURL: URL
     let definition: IntegrationDefinition
 
-    @State private var store: NtfyModel
+    @State private var store: ChuanyanModel
     @State private var showCredential = false
     @State private var browserTarget: BrowserTarget?
-    @State private var detailMessage: NtfyMessage?
+    @State private var detailMessage: ChuanyanMessage?
     @State private var showBatchDeleteConfirm = false
     @State private var showComposer = false
 
@@ -26,7 +26,7 @@ struct NtfyScreen: View {
         self.service = service
         self.baseURL = baseURL
         self.definition = definition
-        _store = State(initialValue: NtfyModel(service: service, baseURL: baseURL, center: center))
+        _store = State(initialValue: ChuanyanModel(service: service, baseURL: baseURL, center: center))
     }
 
     var body: some View {
@@ -38,7 +38,7 @@ struct NtfyScreen: View {
                 Section {
                     IntegrationStatusBanner(
                         state: state,
-                        error: store.error ?? store.center.lastErrors["ntfy"],
+                        error: store.error ?? store.center.lastErrors["chuanyan"],
                         onConfigure: { showCredential = true },
                         onRetry: { Task { await store.refresh() } },
                         isOffline: !model.network.isOnline
@@ -57,7 +57,7 @@ struct NtfyScreen: View {
                     EmptyStateView(
                         symbol: "tray",
                         title: store.query.isEmpty ? "这个主题还没有消息" : "没有搜索结果",
-                        message: store.query.isEmpty ? "ntfy 缓存里没有可显示的消息。" : "换个关键词试试。"
+                        message: store.query.isEmpty ? "传言里没有可显示的消息。" : "换个关键词试试。"
                     )
                     .listRowBackground(Color.clear)
                 }
@@ -71,7 +71,7 @@ struct NtfyScreen: View {
                     HStack {
                         Text(store.query.isEmpty ? (store.selectedTopic ?? "消息") : "搜索结果")
                         Spacer()
-                        if store.query.isEmpty, !store.messages.isEmpty {
+                        if store.query.isEmpty, store.messages.contains(where: { !$0.isRead }) {
                             Button("全部标记已读") {
                                 Task { await store.markAllRead() }
                             }
@@ -86,10 +86,10 @@ struct NtfyScreen: View {
                 NavigationLink {
                     ServiceScreen(service: service, initialURL: baseURL)
                 } label: {
-                    Label("发布消息与账户设置", systemImage: "safari")
+                    Label("打开网页版", systemImage: "safari")
                 }
             } footer: {
-                Text("发布消息、浏览、搜索、标记已读与删除都可在原生完成；账户与 ACL 仍在网页版。")
+                Text("发布消息、浏览、搜索、标记已读与删除都可在原生完成；令牌、转发规则与投递记录仍在网页版。")
             }
         }
         .onChange(of: store.expandedID) { _, newValue in
@@ -104,7 +104,7 @@ struct NtfyScreen: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .searchable(text: $store.query, prompt: "搜索 ntfy 消息")
+        .searchable(text: $store.query, prompt: "搜索传言消息")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -112,7 +112,7 @@ struct NtfyScreen: View {
                         get: { store.priorityFilter },
                         set: { store.priorityFilter = $0 }
                     )) {
-                        ForEach(NtfyModel.PriorityFilter.allCases) { item in
+                        ForEach(ChuanyanModel.PriorityFilter.allCases) { item in
                             Text(item.title).tag(item)
                         }
                     }
@@ -179,7 +179,7 @@ struct NtfyScreen: View {
         .task(id: store.query) {
             await store.search()
         }
-        .refreshWhenIntegrationReady(center: store.center, serviceID: "ntfy") {
+        .refreshWhenIntegrationReady(center: store.center, serviceID: "chuanyan") {
             Task {
                 guard model.network.isOnline else { return }
                 await store.refresh()
@@ -192,7 +192,7 @@ struct NtfyScreen: View {
             CredentialSheet(definition: definition, service: service)
         }
         .sheet(isPresented: $showComposer) {
-            NtfyComposeView(
+            ChuanyanComposeView(
                 topics: store.topics,
                 selectedTopic: store.selectedTopic
             ) { topic, title, message, priority in
@@ -207,7 +207,7 @@ struct NtfyScreen: View {
             )
         ) {
             if let message = detailMessage {
-                NtfyMessageDetailSheet(
+                ChuanyanMessageDetailSheet(
                     message: message,
                     onOpenLink: { url in
                         detailMessage = nil
@@ -231,7 +231,7 @@ struct NtfyScreen: View {
     }
 
     private var bannerState: IntegrationCenter.CredentialState? {
-        let state = store.center.state(for: "ntfy")
+        let state = store.center.state(for: "chuanyan")
         if state.isUsable && store.error == nil { return nil }
         return state
     }
@@ -259,7 +259,7 @@ struct NtfyScreen: View {
         }
     }
 
-    private func messageRow(_ message: NtfyMessage) -> some View {
+    private func messageRow(_ message: ChuanyanMessage) -> some View {
         let expanded = store.expandedID == message.id
         return VStack(alignment: .leading, spacing: 7) {
             Button {
@@ -274,14 +274,19 @@ struct NtfyScreen: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         if store.isSelecting {
-                            Image(systemName: store.selectedIDs.contains(message.id ?? "")
+                            Image(systemName: store.selectedIDs.contains(message.id)
                                 ? "checkmark.circle.fill"
                                 : "circle")
                                 .foregroundStyle(
-                                    store.selectedIDs.contains(message.id ?? "")
+                                    store.selectedIDs.contains(message.id)
                                         ? Color.accentColor
                                         : Color.secondary
                                 )
+                        } else if !message.isRead {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 6, height: 6)
+                                .accessibilityLabel("未读")
                         }
                         Text(message.title?.isEmpty == false ? message.title! : (message.topic ?? "消息"))
                             .zmFont(.subheadline, weight: .medium)
@@ -345,7 +350,7 @@ struct NtfyScreen: View {
 
 // MARK: - 发布
 
-private struct NtfyComposeView: View {
+private struct ChuanyanComposeView: View {
 
     @Environment(\.dismiss) private var dismiss
 
@@ -436,11 +441,11 @@ private struct NtfyComposeView: View {
 
 // MARK: - 消息详情
 
-private struct NtfyMessageDetailSheet: View {
+private struct ChuanyanMessageDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    let message: NtfyMessage
+    let message: ChuanyanMessage
     let onOpenLink: (URL) -> Void
 
     var body: some View {
@@ -472,13 +477,12 @@ private struct NtfyMessageDetailSheet: View {
                     if let priority = message.priority {
                         LabeledContent("优先级", value: "\(priority)")
                     }
+                    LabeledContent("状态", value: message.isRead ? "已读" : "未读")
                     if let tags = message.tags, !tags.isEmpty {
                         LabeledContent("标签", value: tags.map { "#\($0)" }.joined(separator: " "))
                     }
-                    if let id = message.id {
-                        LabeledContent("消息 ID", value: id)
-                            .textSelection(.enabled)
-                    }
+                    LabeledContent("消息 ID", value: message.id)
+                        .textSelection(.enabled)
                 } header: {
                     Text("元数据")
                 }

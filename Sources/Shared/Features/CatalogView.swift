@@ -227,12 +227,12 @@ struct CatalogView: View {
         return services.filter { matches($0, trimmed) }
     }
 
-    /// 卡片角标：ntfy 卡片要把独立订阅的主题也算进来。
+    /// 卡片角标：传言卡片要把独立订阅的主题也算进来。
     private func unreadCount(for service: ServiceDefinition) -> Int {
         model.snapshot.items.filter { item in
             guard !item.isRead else { return false }
             if item.serviceID == service.id { return true }
-            return service.id == "ntfy" && NtfyTopic.isStandaloneServiceID(item.serviceID)
+            return service.id == "chuanyan" && ChuanyanTopic.isStandaloneServiceID(item.serviceID)
         }.count
     }
 

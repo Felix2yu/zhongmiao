@@ -3,7 +3,7 @@ import WebKit
 
 /// 应用内的轻量浏览器。
 ///
-/// 原生页里的站外链接（察新的 Release、ntfy 消息里的跳转等）如果用 SwiftUI 的 `Link`，
+/// 原生页里的站外链接（察新的 Release、传言消息里的跳转等）如果用 SwiftUI 的 `Link`，
 /// 系统一定交给 Safari；这里改成在 App 内用 WKWebView 打开，想出去再从右上角主动走浏览器。
 struct InAppBrowserSheet: View {
 
