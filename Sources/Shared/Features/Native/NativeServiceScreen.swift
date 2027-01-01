@@ -6,7 +6,7 @@ struct NativeServiceScreen: View {
 
     @Environment(AppModel.self) private var model
     #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+        @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
 
     let service: ServiceDefinition
@@ -19,28 +19,29 @@ struct NativeServiceScreen: View {
         }
         .environment(\.nativeTarget, target)
         #if DEBUG
-        // 调试预览会覆盖这一个服务的地址；标出来，避免被误当成「设置不生效」。
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if let badge = IntegrationDebugSeed.previewBadge(for: service.id) {
-                Text(badge)
+            // 调试预览会覆盖这一个服务的地址；标出来，避免被误当成「设置不生效」。
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let badge = IntegrationDebugSeed.previewBadge(for: service.id) {
+                    Text(badge)
                     .zmFont(.caption2, design: .monospaced)
                     .foregroundStyle(.orange)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 3)
                     .background(.orange.opacity(0.12))
+                }
             }
-        }
         #endif
         #if os(iOS)
-        // 与 ServiceScreen 一致：紧凑宽度下收起悬浮 Tab 栏，避免压住列表底部。
-        .toolbar(horizontalSizeClass == .compact ? .hidden : .automatic, for: .tabBar)
+            // 与 ServiceScreen 一致：紧凑宽度下收起悬浮 Tab 栏，避免压住列表底部。
+            .toolbar(horizontalSizeClass == .compact ? .hidden : .automatic, for: .tabBar)
         #endif
     }
 
     @ViewBuilder
     private var content: some View {
         if let url = model.url(for: service),
-           let definition = IntegrationCatalog.definition(for: service.id) {
+            let definition = IntegrationCatalog.definition(for: service.id)
+        {
             switch service.id {
             case "qingye":
                 QingyeScreen(
@@ -121,6 +122,34 @@ struct NativeServiceScreen: View {
                 )
             case "liuxia":
                 LiuxiaScreen(
+                    service: service,
+                    baseURL: url,
+                    definition: definition,
+                    center: model.integrations
+                )
+            case "feixi":
+                FeixiScreen(
+                    service: service,
+                    baseURL: url,
+                    definition: definition,
+                    center: model.integrations
+                )
+            case "guanfu":
+                GuanfuScreen(
+                    service: service,
+                    baseURL: url,
+                    definition: definition,
+                    center: model.integrations
+                )
+            case "siwu":
+                SiwuScreen(
+                    service: service,
+                    baseURL: url,
+                    definition: definition,
+                    center: model.integrations
+                )
+            case "zhichang":
+                ZhichangScreen(
                     service: service,
                     baseURL: url,
                     definition: definition,

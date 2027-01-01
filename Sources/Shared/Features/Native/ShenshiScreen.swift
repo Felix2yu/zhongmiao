@@ -87,66 +87,90 @@ struct ShenshiScreen: View {
                     }
                 }
 
-            if let reminders = store.snapshot?.reminders, !reminders.isEmpty {
-                Section {
-                    ForEach(reminders, id: \.ackId) { hit in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(hit.task.title)
-                                .zmFont(.subheadline)
-                            HStack(spacing: 6) {
-                                if let label = hit.dueLabel {
-                                    Text(label)
-                                        .zmFont(.caption2)
-                                        .foregroundStyle(hit.overdue == true ? .red : .secondary)
-                                }
-                                if let fire = ShenshiDate.parse(hit.fireAt) {
-                                    Text(fire.formatted(.dateTime.month().day().hour().minute()))
-                                        .zmFont(.caption2)
-                                        .foregroundStyle(.tertiary)
+                if let focus = store.snapshot?.focus, !focus.isEmpty {
+                    Section {
+                        ForEach(focus.prefix(5)) { session in
+                            focusRow(session)
+                        }
+                    } header: {
+                        Text("最近专注")
+                    } footer: {
+                        Text("显示最近 5 次；专注计时的新建与停止仍在网页版。")
+                    }
+                }
+
+                if let activities = store.snapshot?.activities, !activities.isEmpty {
+                    Section {
+                        ForEach(activities.prefix(6)) { activity in
+                            activityRow(activity)
+                        }
+                    } header: {
+                        Text("最近动态")
+                    } footer: {
+                        Text("任务变更的操作历史，来源标注 web / CalDAV / 导入 / API。")
+                    }
+                }
+
+                if let reminders = store.snapshot?.reminders, !reminders.isEmpty {
+                    Section {
+                        ForEach(reminders, id: \.ackId) { hit in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(hit.task.title)
+                                    .zmFont(.subheadline)
+                                HStack(spacing: 6) {
+                                    if let label = hit.dueLabel {
+                                        Text(label)
+                                            .zmFont(.caption2)
+                                            .foregroundStyle(hit.overdue == true ? .red : .secondary)
+                                    }
+                                    if let fire = ShenshiDate.parse(hit.fireAt) {
+                                        Text(fire.formatted(.dateTime.month().day().hour().minute()))
+                                            .zmFont(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
                                 }
                             }
+                            .padding(.vertical, 1)
+                            .id("task:\(hit.task.id)")
                         }
-                        .padding(.vertical, 1)
-                        .id("task:\(hit.task.id)")
+                    } header: {
+                        Text("到期提醒")
                     }
-                } header: {
-                    Text("到期提醒")
-                }
-            }
-
-            Section {
-                NavigationLink {
-                    ShenshiTaskBrowserView(baseURL: baseURL, center: store.center)
-                } label: {
-                    Label("全部任务与搜索", systemImage: "magnifyingglass")
                 }
 
-                NavigationLink {
-                    ShenshiOrgView(
-                        baseURL: baseURL,
-                        token: store.center.credential(for: "shenshi")?.bearer ?? ""
-                    )
-                } label: {
-                    Label("清单、分组与标签", systemImage: "folder")
-                }
+                Section {
+                    NavigationLink {
+                        ShenshiTaskBrowserView(baseURL: baseURL, center: store.center)
+                    } label: {
+                        Label("全部任务与搜索", systemImage: "magnifyingglass")
+                    }
 
-                NavigationLink {
-                    ShenshiReviewView(
-                        baseURL: baseURL,
-                        token: store.center.credential(for: "shenshi")?.bearer ?? ""
-                    )
-                } label: {
-                    Label("每日复盘", systemImage: "text.book.closed")
-                }
+                    NavigationLink {
+                        ShenshiOrgView(
+                            baseURL: baseURL,
+                            token: store.center.credential(for: "shenshi")?.bearer ?? ""
+                        )
+                    } label: {
+                        Label("清单、分组与标签", systemImage: "folder")
+                    }
 
-                NavigationLink {
-                    ServiceScreen(service: service, initialURL: baseURL)
-                } label: {
-                    Label("完整任务与项目管理", systemImage: "safari")
+                    NavigationLink {
+                        ShenshiReviewView(
+                            baseURL: baseURL,
+                            token: store.center.credential(for: "shenshi")?.bearer ?? ""
+                        )
+                    } label: {
+                        Label("每日复盘", systemImage: "text.book.closed")
+                    }
+
+                    NavigationLink {
+                        ServiceScreen(service: service, initialURL: baseURL)
+                    } label: {
+                        Label("完整任务与项目管理", systemImage: "safari")
+                    }
+                } footer: {
+                    Text("搜索、筛选、子任务、任务详情、清单/分组/标签、每日复盘与批量完成/删除已可在原生完成；CalDAV 与导入导出仍在网页版。")
                 }
-            } footer: {
-                Text("搜索、筛选、子任务、任务详情、清单/分组/标签、每日复盘与批量完成/删除已可在原生完成；CalDAV 与导入导出仍在网页版。")
-            }
             }
             .onChange(of: focusID) { _, newValue in
                 guard let newValue else { return }
@@ -158,7 +182,7 @@ struct ShenshiScreen: View {
         .navigationTitle(service.name)
         .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -295,20 +319,29 @@ struct ShenshiScreen: View {
 
     private var metrics: some View {
         HStack(spacing: 10) {
-            metric("待办", value: store.snapshot?.stats?.totalOpen ?? store.snapshot?.today.count ?? 0, tint: .accentColor)
+            metric(
+                "待办", value: store.snapshot?.stats?.totalOpen ?? store.snapshot?.today.count ?? 0, tint: .accentColor)
             metric("逾期", value: store.snapshot?.stats?.overdue ?? store.snapshot?.overdue.count ?? 0, tint: .red)
             metric("连续", value: store.snapshot?.stats?.streakDays ?? 0, tint: .orange)
+            metric(
+                "今日专注",
+                value: store.snapshot?.stats?.focusMinutes ?? 0,
+                suffix: "分",
+                tint: .purple
+            )
         }
     }
 
-    private func metric(_ title: String, value: Int, tint: Color) -> some View {
+    private func metric(_ title: String, value: Int, suffix: String = "", tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .zmFont(.caption2)
                 .foregroundStyle(.secondary)
-            Text("\(value)")
+            Text(suffix.isEmpty ? "\(value)" : "\(value) \(suffix)")
                 .zmFont(.title3, weight: .semibold, monospacedDigit: true)
                 .foregroundStyle(tint)
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
@@ -316,7 +349,8 @@ struct ShenshiScreen: View {
     }
 
     @ViewBuilder
-    private func taskSection(_ title: String, tasks: [ShenshiTask], highlight: Bool = false) -> some View {        if !tasks.isEmpty {
+    private func taskSection(_ title: String, tasks: [ShenshiTask], highlight: Bool = false) -> some View {
+        if !tasks.isEmpty {
             Section {
                 ForEach(tasks) { task in
                     taskRow(task)
@@ -429,6 +463,54 @@ struct ShenshiScreen: View {
         .padding(.vertical, 2)
     }
 
+    private func focusRow(_ session: ShenshiFocusSession) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "timer")
+                .zmFont(.subheadline)
+                .foregroundStyle(.purple)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.taskTitle.flatMap { $0.isEmpty ? nil : $0 } ?? "未关联任务")
+                    .zmFont(.subheadline)
+                    .lineLimit(1)
+                if let date = session.startDate {
+                    Text("开始 \(IntegrationDate.time(date))")
+                        .zmFont(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            Spacer(minLength: 4)
+            Text("\(session.minutes) 分钟")
+                .zmFont(.subheadline, weight: .semibold, monospacedDigit: true)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 1)
+    }
+
+    private func activityRow(_ activity: ShenshiActivity) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            CapsuleTag(text: activity.kindTitle, tint: .secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(activity.title)
+                    .zmFont(.subheadline)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    if let source = activity.source, !source.isEmpty {
+                        Text(source)
+                            .zmFont(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    if let date = activity.createdDate {
+                        Text(RelativeTime.short(date))
+                            .zmFont(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.vertical, 1)
+    }
+
     private func habitRow(_ habit: ShenshiHabit) -> some View {
         let stat = store.habitStat(for: habit.id)
         return HStack(spacing: 10) {
@@ -534,7 +616,7 @@ struct ShenshiTaskEditorView: View {
             }
             .navigationTitle(task == nil ? "新建任务" : "编辑任务")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -620,10 +702,12 @@ struct ShenshiTaskBrowserView: View {
                 }
                 .pickerStyle(.segmented)
 
-                Toggle("只看某天", isOn: Binding(
-                    get: { store.dateFilter != nil },
-                    set: { store.dateFilter = $0 ? (store.dateFilter ?? .now) : nil }
-                ))
+                Toggle(
+                    "只看某天",
+                    isOn: Binding(
+                        get: { store.dateFilter != nil },
+                        set: { store.dateFilter = $0 ? (store.dateFilter ?? .now) : nil }
+                    ))
                 if let date = store.dateFilter {
                     DatePicker(
                         "日期",
@@ -686,7 +770,7 @@ struct ShenshiTaskBrowserView: View {
         }
         .navigationTitle("全部任务")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
         #endif
         .task {
             if !store.hasLoaded {
@@ -873,11 +957,12 @@ struct ShenshiTaskDetailView: View {
         self.baseURL = baseURL
         self.center = center
         self.onChanged = onChanged
-        _store = State(initialValue: ShenshiTaskDetailModel(
-            taskID: taskID,
-            baseURL: baseURL,
-            center: center
-        ))
+        _store = State(
+            initialValue: ShenshiTaskDetailModel(
+                taskID: taskID,
+                baseURL: baseURL,
+                center: center
+            ))
     }
 
     var body: some View {
@@ -928,7 +1013,7 @@ struct ShenshiTaskDetailView: View {
             }
             .navigationTitle("任务详情")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1439,7 +1524,7 @@ private struct ShenshiOrgView: View {
         }
         .navigationTitle("清单、分组与标签")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
         #endif
         .overlay {
             if isLoading && folders.isEmpty && lists.isEmpty && tags.isEmpty {
@@ -1634,13 +1719,15 @@ private struct ShenshiReviewView: View {
                                 Text(review.date)
                                     .zmFont(.caption2, monospacedDigit: true)
                                     .foregroundStyle(.secondary)
-                                Text([review.mood, review.wins, review.tomorrow]
-                                    .compactMap { $0 }
-                                    .filter { !$0.isEmpty }
-                                    .joined(separator: " · "))
-                                    .zmFont(.caption)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(2)
+                                Text(
+                                    [review.mood, review.wins, review.tomorrow]
+                                        .compactMap { $0 }
+                                        .filter { !$0.isEmpty }
+                                        .joined(separator: " · ")
+                                )
+                                .zmFont(.caption)
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
                             }
                             .padding(.vertical, 2)
                             .contentShape(Rectangle())
@@ -1654,7 +1741,7 @@ private struct ShenshiReviewView: View {
         }
         .navigationTitle("每日复盘")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

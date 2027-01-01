@@ -1,11 +1,114 @@
 import Foundation
 import Observation
+import SwiftUI
 import ZhongmiaoCore
 
 struct ChuanyanSnapshot: Codable, Sendable {
     var topics: [String]
     var selectedTopic: String?
     var messages: [ChuanyanMessage]
+}
+
+/// 中枢统计概览（GET /api/v1/overview 的 data）。
+struct ChuanyanOverview: Decodable, Sendable {
+    var topics: Int
+    var messages: Int
+    var unread: Int
+    var pinned: Int
+    var attachments: Int
+    var attachmentBytes: Int64
+    var tokens: Int
+    var rules: Int
+    var pendingDeliveries: Int
+    var lastMessageAt: Int64?
+    var version: String?
+
+    enum CodingKeys: String, CodingKey {
+        case topics, messages, unread, pinned, attachments, tokens, rules, version
+        case attachmentBytes = "attachment_bytes"
+        case pendingDeliveries = "pending_deliveries"
+        case lastMessageAt = "last_message_at"
+    }
+}
+
+/// 一条投递记录（GET /api/v1/deliveries）。
+struct ChuanyanDelivery: Decodable, Identifiable, Hashable, Sendable {
+    var id: Int64
+    var ruleID: Int64
+    var ruleName: String
+    var messageID: String
+    var status: String
+    var attempts: Int
+    var maxAttempts: Int
+    var lastHTTPStatus: Int64?
+    var lastError: String?
+    var createdAt: Int64
+    var completedAt: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case id, status, attempts, messageID
+        case ruleID = "rule_id"
+        case ruleName = "rule_name"
+        case maxAttempts = "max_attempts"
+        case lastHTTPStatus = "last_http_status"
+        case lastError = "last_error"
+        case createdAt = "created_at"
+        case completedAt = "completed_at"
+    }
+
+    var statusTitle: String {
+        switch status {
+        case "success", "ok": "成功"
+        case "pending": "待投递"
+        case "failed": "失败"
+        case "retrying": "重试中"
+        case "skipped": "已跳过"
+        default: status.isEmpty ? "未知" : status
+        }
+    }
+
+    var statusTint: Color {
+        switch status {
+        case "success", "ok": .green
+        case "pending", "retrying": .orange
+        case "failed": .red
+        default: .secondary
+        }
+    }
+
+    var createdDate: Date? {
+        createdAt > 0 ? Date(timeIntervalSince1970: TimeInterval(createdAt)) : nil
+    }
+}
+
+/// 一条转发规则（GET /api/v1/rules，只读展示）。
+struct ChuanyanRule: Decodable, Identifiable, Hashable, Sendable {
+    var id: Int64
+    var name: String
+    var enabled: Bool
+    var sourcePattern: String
+    var minPriority: Int
+    var requiredTags: [String]
+    var actionType: String
+    var targetTopic: String?
+    var method: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, enabled, method
+        case sourcePattern = "source_pattern"
+        case minPriority = "min_priority"
+        case requiredTags = "required_tags"
+        case actionType = "action_type"
+        case targetTopic = "target_topic"
+    }
+
+    var actionTitle: String {
+        switch actionType {
+        case "forward": "转发到主题"
+        case "webhook": "调用 Webhook"
+        default: actionType.isEmpty ? "未知动作" : actionType
+        }
+    }
 }
 
 @MainActor
@@ -41,6 +144,9 @@ final class ChuanyanModel {
     let center: IntegrationCenter
 
     private(set) var topics: [String] = []
+    private(set) var overview: ChuanyanOverview?
+    private(set) var deliveries: [ChuanyanDelivery] = []
+    private(set) var rules: [ChuanyanRule] = []
     private(set) var selectedTopic: String?
     private(set) var messages: [ChuanyanMessage] = []
     private(set) var searchResults: [ChuanyanMessage] = []
@@ -89,7 +195,8 @@ final class ChuanyanModel {
         let messageID = parts.count > 1 ? String(parts[1]) : nil
 
         if selectedTopic == topic,
-           messageID.map({ id in messages.contains { $0.id == id } }) ?? true {
+            messageID.map({ id in messages.contains { $0.id == id } }) ?? true
+        {
             expandedID = messageID
             return
         }
@@ -110,6 +217,9 @@ final class ChuanyanModel {
         isLoading = true
         error = nil
         do {
+            async let overviewTask = client.overview()
+            async let deliveriesTask = client.deliveries(limit: 20)
+            async let rulesTask = client.rules()
             let fetched = try await client.topics()
             topics = fetched
             if selectedTopic == nil || !fetched.contains(selectedTopic ?? "") {
@@ -120,6 +230,10 @@ final class ChuanyanModel {
             } else {
                 messages = []
             }
+            // 概览 / 投递 / 规则是管理面数据：令牌没有对应权限时静默降级，不阻断消息流。
+            overview = try? await overviewTask
+            deliveries = (try? await deliveriesTask) ?? []
+            rules = (try? await rulesTask) ?? []
             lastUpdated = .now
             center.markValid(serviceID: "chuanyan")
             await saveCache()

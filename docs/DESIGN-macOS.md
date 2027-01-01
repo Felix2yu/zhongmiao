@@ -32,7 +32,7 @@
 
 真正的设计事实分布在三处：
 
-- **代码**：`Sources/Shared/App/DesignSystem.swift`（语义色、`ServiceGlyph`、`CapsuleTag`、空态与错误态）、`RootView.swift`（三页骨架）、`CatalogView.swift`（栅格与卡片）、`Sources/Shared/Features/Native/*Screen.swift`（12 个原生页的统一范式）；
+- **代码**：`Sources/Shared/App/DesignSystem.swift`（语义色、`ServiceGlyph`、`CapsuleTag`、空态与错误态）、`RootView.swift`（三页骨架）、`CatalogView.swift`（栅格与卡片）、`Sources/Shared/Features/Native/*Screen.swift`（16 个原生页的统一范式）；
 - **资产**：`Resources/Shared/Assets.xcassets` 的 `AccentColor` / `LaunchBackground` 双色变体、`Resources/Shared/Zhongmiao.icon` 的图标文档；
 - **一段文字**：`docs/ARCHITECTURE.md:97-99` 写死了组件清单与布局范式——「原生页与网页版共用同一套地址解析、同一份设计系统（`ServiceGlyph` / `CapsuleTag` / `EmptyStateView` / `LoadFailureView`），布局统一为『单页滚动 + 顶部指标卡 + 筛选 chips + 行内展开』，不引入新的视觉语言」。
 
@@ -54,7 +54,7 @@
 | **DD** | 设计决策。本文给出的设计规格，尚未落成代码 |
 | **EF+DD** | 现状是事实，macOS 侧的做法待设计 |
 | 平台化映射 | 同一个语义在两个平台上取各自系统的等价物（如 `zmCard` 在 iOS 取 `.secondarySystemGroupedBackground`、在 macOS 取 `.controlBackgroundColor`） |
-| 下层共享视图 | `CatalogView` / `NotificationsView` / `SettingsView` / `ServiceConfigView` / 12 个 `Native/*Screen` 等被两个 target 共同编译的视图 |
+| 下层共享视图 | `CatalogView` / `NotificationsView` / `SettingsView` / `ServiceConfigView` / 16 个 `Native/*Screen` 等被两个 target 共同编译的视图 |
 
 ---
 
@@ -78,7 +78,7 @@
 | 状态色 | `.green`（离线可用）/ `.orange`（未配置、凭据未知）/ `.red`（未读、凭据失效）/ `.purple`（开演倒计时）；macOS 首页行内只保留 `.orange` 与 `.red`，`.green` 改由 tooltip 承载（见 3.1） | `CatalogView.swift:320-329`、`IntegrationStatusBanner.swift:4-13` |
 | 十六进制解析 | `Color(hex:)`，支持 3 位与 6 位，sRGB，无 `#` | `DesignSystem.swift:11-28` |
 
-#### 服务色板（15 组，唯一事实来源）
+#### 服务色板（19 组，唯一事实来源）
 
 | 服务 | id | tint | SF Symbol | 分类 |
 | :-- | :-- | :-- | :-- | :-- |
@@ -93,8 +93,12 @@
 | 青野集 | `qingye` | `3F9A6B` | `leaf` | 知识与阅读 |
 | 察新 | `chaxin` | `4E8299` | `newspaper` | 知识与阅读 |
 | 牵丝 | `qiansi` | `8F63C9` | `point.3.filled.connected.trianglepath.dotted` | 知识与阅读 |
+| 司寤 | `siwu` | `7E9E3E` | `dot.radiowaves.left.and.right` | 知识与阅读 |
 | 月汐 | `yuexi` | `6E7BD4` | `moon.stars` | 生活 |
+| 观复 | `guanfu` | `A06A4E` | `calendar.day.timeline.left` | 生活 |
+| 知常 | `zhichang` | `C94F4F` | `heart.text.square` | 生活 |
 | 传言 | `chuanyan` | `2A9D8F` | `bell.badge` | 基建与运维 |
+| 飞檄 | `feixi` | `D97706` | `timer` | 基建与运维 |
 | 蜂巢 | `qbhive` | `3B82C4` | `arrow.down.circle.fill` | 基建与运维 |
 | whoami | `whoami` | `6B7280` | `network` | 基建与运维 |
 
@@ -209,7 +213,7 @@ RootView（TabView）
 | 二级 | 单服务配置 | macOS：`MacSettingsPage` + 9 组卡片；iOS：`Form` + 9 个 `Section` | 凭据、地址、通知、能力开关 |
 | 二级 | 传言主题 / 诊断 | macOS：分组卡片；iOS：`Form` / `List` | 订阅、检测、日志 |
 | 二级 | 网页版服务页 | `ZStack` + `WebView` + 进度条 | 浏览、更多菜单 |
-| 二级 | 原生页 × 12 | `List` + 指标卡 + 筛选 chips | 刷新、搜索、行内展开、`.sheet` 表单 |
+| 二级 | 原生页 × 16 | `List` + 指标卡 + 筛选 chips | 刷新、搜索、行内展开、`.sheet` 表单 |
 
 原生页统一范式（`docs/ARCHITECTURE.md:97-99`）：**单页滚动 + 顶部指标卡（圆角 12，`tint.opacity(0.08)` 底）+ 筛选 chips（`Capsule`，选中 `Color.accentColor` / 未选 `Color.secondary.opacity(0.12)`）+ 行内展开**。
 
@@ -650,9 +654,9 @@ macOS 上 `List` 铺满整窗、行直接贴边，和设置页的卡片是两种
 
 1. 视觉语言本身——不得为 macOS 引入新的色彩体系、圆角阶梯、字体或图标风格。
 2. `ServiceCatalog.swift` 作为配色唯一来源的地位——不得在 macOS 侧硬编码另一份 tint。
-3. 组件语义——`ServiceGlyph` 的「色块 + 白色符号」形态、`CapsuleTag` 的胶囊形态、`EmptyStateView` / `LoadFailureView` 的信息层级。**收窄使用面不等于删组件**：`CapsuleTag` 在 macOS 上仍承担告警、通知行与 12 个原生页的状态标注，形态、构造与配色逻辑不得改动。
+3. 组件语义——`ServiceGlyph` 的「色块 + 白色符号」形态、`CapsuleTag` 的胶囊形态、`EmptyStateView` / `LoadFailureView` 的信息层级。**收窄使用面不等于删组件**：`CapsuleTag` 在 macOS 上仍承担告警、通知行与 16 个原生页的状态标注，形态、构造与配色逻辑不得改动。
 4. 无障碍支持——不得因平台差异砍掉 VoiceOver 标签或 Dynamic Type 降级。
-5. 下层共享视图的对外接口——macOS 壳只能包在外层，不能要求 `CatalogView` / `NotificationsView` / 12 个原生页改签名。
+5. 下层共享视图的对外接口——macOS 壳只能包在外层，不能要求 `CatalogView` / `NotificationsView` / 16 个原生页改签名。
 
 ### 4.4 违反判定
 
@@ -676,7 +680,7 @@ macOS 上 `List` 铺满整窗、行直接贴边，和设置页的卡片是两种
 - 现状是 `RootView` 的 `TabView` 三页 + 每页 `NavigationStack`，全文件无 `#if`（`RootView.swift:16-42`），两个平台共同编译。
 - 深链靠 `consumePendingRoute()` 消费 `AppModel.pendingRoute`，并强制 `tab = .catalog`（`RootView.swift:56-61`）。
 - 路由分派在 `destination(for:)` 里，经 `IntegrationRouter.resolve` 决定原生页还是网页页（`RootView.swift:64-86`）。
-- 12 个原生页、`CatalogView`、`NotificationsView`、`SettingsView` 均为下层共享视图，接口稳定。
+- 16 个原生页、`CatalogView`、`NotificationsView`、`SettingsView` 均为下层共享视图，接口稳定。
 
 ### 5.2 路线 A：保留 TabView 三页骨架（选定）
 
@@ -684,7 +688,7 @@ macOS 上 `List` 铺满整窗、行直接贴边，和设置页的卡片是两种
 
 **改造方式**：`RootView` 内加 `#if os(macOS)` 分支，只在 macOS 侧补窗口修饰（尺寸、工具栏）、`tab` 的键盘切换与样式微调；iOS 路径不动。
 
-**受影响文件**：`RootView.swift`（加分支）、`Sources/macOS/` 新增菜单与命令文件。`CatalogView` / `NotificationsView` / `SettingsView` / 12 个原生页全部不动。
+**受影响文件**：`RootView.swift`（加分支）、`Sources/macOS/` 新增菜单与命令文件。`CatalogView` / `NotificationsView` / `SettingsView` / 16 个原生页全部不动。
 
 **视觉一致性**：与 iOS 同一套视觉骨架，切页后的内容区与 iPhone 上逐像素同源。
 
@@ -694,7 +698,7 @@ macOS 上 `List` 铺满整窗、行直接贴边，和设置页的卡片是两种
 
 **改造方式**：`Sources/macOS/` 新增 `MacRootView`，用 `NavigationSplitView` 承载；`tab` 状态映射为侧栏选中项；深链同时更新侧栏选中与 `detail` 的 `NavigationPath`。
 
-**受影响文件**：`Sources/macOS/` 新增壳与菜单文件、`RootView.swift` 在 macOS 分支改为调用 `MacRootView`（或由 `ZhongmiaoApp` 按平台选择根视图）、少量状态桥接代码。`CatalogView` / `NotificationsView` / `SettingsView` / 12 个原生页仍不动接口，但导航语义从「页内 push」变为「detail 内 push」。
+**受影响文件**：`Sources/macOS/` 新增壳与菜单文件、`RootView.swift` 在 macOS 分支改为调用 `MacRootView`（或由 `ZhongmiaoApp` 按平台选择根视图）、少量状态桥接代码。`CatalogView` / `NotificationsView` / `SettingsView` / 16 个原生页仍不动接口，但导航语义从「页内 push」变为「detail 内 push」。
 
 **视觉一致性**：侧栏是一个新视觉元素，需要定义选中态（`accentColor` 底 + 白字，或 `separator` 底 + 主色字）、分组标题样式、折叠箭头。这些仍取用同一套 token，但会新增 2–3 个未在 iOS 出现的局部样式。
 

@@ -171,9 +171,78 @@ struct ShenshiStats: Codable, Hashable, Sendable {
     var doneToday: Int?
     var streakDays: Int?
     var completion: Double?
+    var focusMinutes: Int?
+    var trend: [ShenshiTrendPoint]?
 
     enum CodingKeys: String, CodingKey {
         case totalOpen, dueToday, overdue, doneToday, streakDays, completion
+        case focusMinutes, trend
+    }
+}
+
+/// 单日趋势点（慎始 /stats 的 trend 字段）。
+struct ShenshiTrendPoint: Codable, Hashable, Sendable {
+    var date: String
+    var created: Int?
+    var done: Int?
+    var focus: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case date, created, done, focus
+    }
+}
+
+/// 一次专注记录（/api/focus）。
+struct ShenshiFocusSession: Codable, Hashable, Sendable, Identifiable {
+    var id: Int64
+    var taskId: Int64?
+    var taskTitle: String?
+    var minutes: Int
+    var startedAt: String?
+    var endedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, minutes
+        case taskId
+        case taskTitle
+        case startedAt
+        case endedAt
+    }
+
+    var startDate: Date? { ShenshiDate.parse(startedAt) }
+}
+
+/// 一条操作历史（/api/history/activities）。
+struct ShenshiActivity: Codable, Hashable, Sendable, Identifiable {
+    var id: Int64
+    var kind: String
+    var taskId: Int64?
+    var title: String
+    var detail: String?
+    var source: String?
+    var createdAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, title, detail, source
+        case taskId
+        case createdAt
+    }
+
+    var createdDate: Date? { ShenshiDate.parse(createdAt) }
+
+    var kindTitle: String {
+        switch kind {
+        case "create": "新建"
+        case "update": "编辑"
+        case "complete": "完成"
+        case "reopen": "重开"
+        case "delete": "删除"
+        case "archive": "归档"
+        case "unarchive": "恢复"
+        case "star": "加星"
+        case "unstar": "去星"
+        default: kind.isEmpty ? "变更" : kind
+        }
     }
 }
 
@@ -272,6 +341,8 @@ struct ShenshiSnapshot: Codable, Sendable {
     var habitStats: [ShenshiHabitStat]
     var reminders: [ShenshiReminderHit]
     var stats: ShenshiStats?
+    var focus: [ShenshiFocusSession]?
+    var activities: [ShenshiActivity]?
 }
 
 enum ShenshiDate {

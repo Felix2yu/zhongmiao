@@ -56,6 +56,8 @@ final class ShenshiModel {
             async let overdue = client.tasks(smart: "overdue")
             async let habits = client.habits()
             async let reminders = client.reminders()
+            async let focus = client.focusSessions(limit: 8)
+            async let activities = client.activities(limit: 12)
             let stats = try? await client.stats()
             let board = try await habits
 
@@ -65,7 +67,9 @@ final class ShenshiModel {
                 habits: board.habits,
                 habitStats: board.stats ?? [],
                 reminders: try await reminders,
-                stats: stats
+                stats: stats,
+                focus: try? await focus,
+                activities: try? await activities
             )
             snapshot = value
             lastUpdated = .now
@@ -153,18 +157,19 @@ final class ShenshiModel {
         let day = dueDate.map(ShenshiDate.dayString(from:))
         if isOffline {
             guard task == nil else { return "编辑任务需要联网" }
-            center.enqueueDraft(OfflineDraft(
-                serviceID: "shenshi",
-                kind: .shenshiTask,
-                title: title,
-                payload: [
-                    "title": title,
-                    "notes": notes,
-                    "due_date": day ?? "",
-                    "priority": String(priority),
-                    "client_id": UUID().uuidString
-                ]
-            ))
+            center.enqueueDraft(
+                OfflineDraft(
+                    serviceID: "shenshi",
+                    kind: .shenshiTask,
+                    title: title,
+                    payload: [
+                        "title": title,
+                        "notes": notes,
+                        "due_date": day ?? "",
+                        "priority": String(priority),
+                        "client_id": UUID().uuidString,
+                    ]
+                ))
             return nil
         }
         do {

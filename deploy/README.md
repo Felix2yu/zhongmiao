@@ -114,7 +114,7 @@ docker run -d --name zm-push -v zm-push-data:/data -e ZM_SECRET=... zm-push
 docker exec nginx nginx -t
 
 # 逐个域名探活（HTTP 应 301，HTTPS 应 200/302/401）
-for h in shenshi mujian bili liuxia tuqie fengyue huozhi diarum qingye chaxin qiansi yuexi chuanyan qbhive whoami; do
+for h in shenshi mujian bili liuxia tuqie fengyue huozhi diarum qingye chaxin qiansi siwu yuexi guanfu zhichang chuanyan feixi qbhive whoami; do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 "https://$h.example.com/")
   echo "$h.example.com -> $code"
 done

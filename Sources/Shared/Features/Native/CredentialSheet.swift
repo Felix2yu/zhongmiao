@@ -48,6 +48,14 @@ struct CredentialSheet: View {
                             .zmPlainTextInput()
                         SecureField(hasStoredPassword ? "密码（留空则不修改）" : "密码", text: $password)
                             .zmPlainTextInput()
+                    case .passcode:
+                        SecureField(hasStoredPassword ? "访问口令（留空则不修改）" : "访问口令", text: $password)
+                            .zmPlainTextInput()
+                        if hasStoredPassword {
+                            Text("已保存口令；留空表示不修改。")
+                                .zmFont(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } header: {
                     Text("凭据")
@@ -77,7 +85,7 @@ struct CredentialSheet: View {
             }
             .navigationTitle("\(service.name) · 接入")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -116,6 +124,8 @@ struct CredentialSheet: View {
             "账号密码只用于换取登录令牌；验证成功后保存。"
         case .sessionCookie:
             "账号密码只用于换取 30 天会话；验证成功后保存。"
+        case .passcode:
+            "访问口令只用于换取 30 天会话；验证成功后保存。服务端未配置口令时留空即可。"
         }
     }
 
@@ -133,6 +143,9 @@ struct CredentialSheet: View {
         }
         if definition.authKind == .login || definition.authKind == .sessionCookie {
             input.username = username.isEmpty ? nil : username
+            input.password = password.isEmpty ? nil : password
+        }
+        if definition.authKind == .passcode {
             input.password = password.isEmpty ? nil : password
         }
 

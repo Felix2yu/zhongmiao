@@ -20,7 +20,7 @@ struct ShenshiClient: Sendable {
     ) async throws -> [ShenshiTask] {
         var items = [
             URLQueryItem(name: "smart", value: smart),
-            URLQueryItem(name: "limit", value: String(limit))
+            URLQueryItem(name: "limit", value: String(limit)),
         ]
         let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !keyword.isEmpty {
@@ -88,6 +88,32 @@ struct ShenshiClient: Sendable {
         }
     }
 
+    /// 最近专注记录（/api/focus）。
+    func focusSessions(limit: Int = 10) async throws -> [ShenshiFocusSession] {
+        let data = try await http.data(
+            "/focus",
+            query: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        do {
+            return try JSONDecoder().decode(ShenshiFocusResponse.self, from: data).sessions
+        } catch {
+            throw IntegrationAPIError.decoding("慎始专注记录：\(error.localizedDescription)")
+        }
+    }
+
+    /// 最近操作历史（/api/history/activities）。
+    func activities(limit: Int = 12) async throws -> [ShenshiActivity] {
+        let data = try await http.data(
+            "/history/activities",
+            query: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        do {
+            return try JSONDecoder().decode(ShenshiActivitiesResponse.self, from: data).activities
+        } catch {
+            throw IntegrationAPIError.decoding("慎始操作历史：\(error.localizedDescription)")
+        }
+    }
+
     func stats() async throws -> ShenshiStats {
         let data = try await http.data(
             "/stats",
@@ -121,7 +147,7 @@ struct ShenshiClient: Sendable {
             "title": title,
             "notes": notes,
             "priority": priority,
-            "clientId": clientID
+            "clientId": clientID,
         ]
         if let dueDate { body["dueDate"] = dueDate }
         return try await taskRequest("/tasks", method: "POST", body: body, label: "慎始新建任务")
@@ -139,7 +165,7 @@ struct ShenshiClient: Sendable {
             "title": title,
             "notes": notes,
             "priority": priority,
-            "dueDate": dueDate ?? NSNull()
+            "dueDate": dueDate ?? NSNull(),
         ]
         return try await taskRequest("/tasks/\(id)", method: "PATCH", body: body, label: "慎始编辑任务")
     }
@@ -254,7 +280,7 @@ struct ShenshiClient: Sendable {
             "mood": mood,
             "wins": wins,
             "blockers": blockers,
-            "tomorrow": tomorrow
+            "tomorrow": tomorrow,
         ])
         let data = try await http.data("/reviews", method: "PUT", body: body)
         do {
@@ -268,7 +294,7 @@ struct ShenshiClient: Sendable {
     func batchTasks(ids: [Int64], action: String) async throws -> Int {
         let body = try JSONSerialization.data(withJSONObject: [
             "ids": ids,
-            "action": action
+            "action": action,
         ])
         let data = try await http.data("/tasks/batch", method: "POST", body: body)
         struct Response: Decodable { var affected: Int }
@@ -300,4 +326,12 @@ struct ShenshiClient: Sendable {
     private struct DoneBody: Encodable {
         let completed: Bool
     }
+}
+
+struct ShenshiFocusResponse: Decodable, Sendable {
+    var sessions: [ShenshiFocusSession]
+}
+
+struct ShenshiActivitiesResponse: Decodable, Sendable {
+    var activities: [ShenshiActivity]
 }

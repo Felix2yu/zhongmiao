@@ -63,6 +63,8 @@ public struct IntegrationDefinition: Identifiable, Hashable, Sendable, Codable {
         case login
         /// 账号密码换会话 Cookie。
         case sessionCookie
+        /// 单一访问口令换会话 Cookie（例如司寤的 SIWU_PASSWORD）。
+        case passcode
 
         public var title: String {
             switch self {
@@ -70,6 +72,7 @@ public struct IntegrationDefinition: Identifiable, Hashable, Sendable, Codable {
             case .bearerToken: "访问令牌 / API Key"
             case .login: "账号密码"
             case .sessionCookie: "账号密码（会话）"
+            case .passcode: "访问口令"
             }
         }
 
@@ -167,9 +170,12 @@ public enum IntegrationCatalog {
                 IntegrationCapability("归档纪念日与约会", isWrite: true),
                 IntegrationCapability("完成提醒", isWrite: true),
                 IntegrationCapability("新建/删除提醒", isWrite: true),
-                IntegrationCapability("编辑联系人", isWrite: true)
+                IntegrationCapability("编辑联系人", isWrite: true),
+                IntegrationCapability("智能建议（纪念日/久未联系/未结借款）"),
+                IntegrationCapability("月度活跃与关系分布"),
+                IntegrationCapability("全局时间线")
             ],
-            summary: "联系人详情、生日与约会提醒",
+            summary: "联系人详情、生日与约会提醒、智能建议与月度统计",
             webOnlyNote: "关系图谱、批量编辑、vCard 导入与往来金额挂账仍在网页版。",
             supportsReminders: true
         ),
@@ -262,6 +268,8 @@ public enum IntegrationCatalog {
                 IntegrationCapability("任务详情与子任务"),
                 IntegrationCapability("清单、分组与标签"),
                 IntegrationCapability("每日复盘"),
+                IntegrationCapability("专注记录"),
+                IntegrationCapability("操作历史"),
                 IntegrationCapability("完成任务", isWrite: true),
                 IntegrationCapability("习惯打卡", isWrite: true),
                 IntegrationCapability("新建/编辑/删除任务", isWrite: true),
@@ -309,10 +317,13 @@ public enum IntegrationCatalog {
                 IntegrationCapability("标记已读", isWrite: true),
                 IntegrationCapability("批量已读/删除", isWrite: true),
                 IntegrationCapability("删除消息", isWrite: true),
-                IntegrationCapability("发布消息", isWrite: true)
+                IntegrationCapability("发布消息", isWrite: true),
+                IntegrationCapability("中枢统计概览"),
+                IntegrationCapability("投递记录"),
+                IntegrationCapability("转发规则（只读）")
             ],
-            summary: "主题与消息浏览、详情、优先级筛选、批量已读与发布",
-            webOnlyNote: "令牌管理、转发规则与投递记录、保留策略仍在网页版。",
+            summary: "主题与消息浏览、批量已读、发布、统计概览与投递记录",
+            webOnlyNote: "令牌管理、规则编辑与保留策略仍在网页版。",
             supportsReminders: false
         ),
         IntegrationDefinition(
@@ -419,6 +430,78 @@ public enum IntegrationCatalog {
             capabilities: [],
             summary: "影片元数据刮削与整理",
             webOnlyNote: "暂未提供原生界面，保留网页版。"
+        ),
+        IntegrationDefinition(
+            serviceID: "feixi",
+            priority: .p1,
+            authKind: .bearerToken,
+            credentialOptional: true,
+            basePath: "/api/v3",
+            capabilities: [
+                IntegrationCapability("检查项列表与状态"),
+                IntegrationCapability("状态汇总与筛选搜索"),
+                IntegrationCapability("检查详情与周期/通道"),
+                IntegrationCapability("最近心跳记录与状态翻转"),
+                IntegrationCapability("暂停/恢复监控", isWrite: true)
+            ],
+            summary: "检查项状态看板、心跳记录与暂停/恢复",
+            webOnlyNote: "新建、编辑、删除检查项与通知渠道配置、项目设置仍在网页版；访问令牌对应 FEIXI_TOKEN，未配置时可留空。"
+        ),
+        IntegrationDefinition(
+            serviceID: "guanfu",
+            priority: .p1,
+            authKind: .none,
+            basePath: "/api/v1",
+            capabilities: [
+                IntegrationCapability("时间轴事件流"),
+                IntegrationCapability("区间总览：收支合计、逐日分布与来源分布"),
+                IntegrationCapability("事件搜索与来源筛选"),
+                IntegrationCapability("事件详情：金额、地点与来源链接"),
+                IntegrationCapability("数据源同步状态"),
+                IntegrationCapability("逐次同步历史"),
+                IntegrationCapability("手动触发同步", isWrite: true)
+            ],
+            summary: "个人数据时间轴、区间总览与来源同步状态",
+            webOnlyNote: "端点配置、导入导出、通知渠道与策略设置仍在网页版。"
+        ),
+        IntegrationDefinition(
+            serviceID: "siwu",
+            priority: .p1,
+            authKind: .passcode,
+            credentialOptional: true,
+            basePath: "/api",
+            capabilities: [
+                IntegrationCapability("概览统计：源、条目、今日新增与 24 小时错误"),
+                IntegrationCapability("监控源列表与调度状态"),
+                IntegrationCapability("源条目浏览与订阅地址"),
+                IntegrationCapability("运行记录"),
+                IntegrationCapability("通知投递记录"),
+                IntegrationCapability("手动运行源", isWrite: true),
+                IntegrationCapability("删除条目", isWrite: true)
+            ],
+            summary: "监控源看板、条目浏览、运行记录与手动运行",
+            webOnlyNote: "新建/编辑源与抽取规则、探针与预览、通知目标配置和备份仍在网页版；配置了 SIWU_PASSWORD 时在接入设置里填写访问口令。"
+        ),
+        IntegrationDefinition(
+            serviceID: "zhichang",
+            priority: .p2,
+            authKind: .bearerToken,
+            credentialOptional: true,
+            basePath: "/api",
+            capabilities: [
+                IntegrationCapability("今日概览与指标对比"),
+                IntegrationCapability("指标基线对比"),
+                IntegrationCapability("指标趋势（近 30 天）"),
+                IntegrationCapability("睡眠记录"),
+                IntegrationCapability("单晚睡眠分期与夜间生理指标"),
+                IntegrationCapability("运动记录"),
+                IntegrationCapability("运动心率曲线"),
+                IntegrationCapability("心电记录"),
+                IntegrationCapability("数据覆盖"),
+                IntegrationCapability("数据来源与同步状态")
+            ],
+            summary: "今日健康概览、基线与趋势、睡眠分期、运动心率与心电记录",
+            webOnlyNote: "目标与设置写入、心电波形与逐拍分析、原始样本与登录管理仍在网页版；访问令牌对应 ZHICHANG_TOKEN，未启用登录门禁时可留空。"
         )
     ]
 

@@ -18,7 +18,12 @@ enum IntegrationValidators {
 
     private struct HuozhiLoginPayload: Decodable {
         let token: String
-        let expire_in: Int?
+        let expireIn: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case token
+            case expireIn = "expire_in"
+        }
     }
 
     private struct DiarumLoginBody: Encodable {
@@ -107,6 +112,28 @@ enum IntegrationValidators {
                 path: "/stats"
             )
             return credential
+        case "feixi":
+            try await checkToken(
+                baseURL: baseURL,
+                basePath: definition.basePath,
+                token: credential.token,
+                path: "/checks/"
+            )
+            return credential
+        case "guanfu":
+            let http = IntegrationHTTP(baseURL: baseURL, basePath: "")
+            _ = try await http.data("/healthz")
+            return credential
+        case "siwu":
+            return try await validateSiwu(baseURL: baseURL, credential: credential)
+        case "zhichang":
+            try await checkToken(
+                baseURL: baseURL,
+                basePath: definition.basePath,
+                token: credential.token,
+                path: "/metrics"
+            )
+            return credential
         default:
             throw IntegrationAPIError.notConfigured
         }
@@ -124,6 +151,104 @@ enum IntegrationValidators {
         _ = try await http.data(path)
     }
 
+    // MARK: - 司寤
+
+    private struct SiwuMe: Decodable {
+        let authenticated: Bool
+        let authRequired: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case authenticated
+            case authRequired = "auth_required"
+        }
+    }
+
+    private struct SiwuLoginBody: Encodable {
+        let password: String
+    }
+
+    /// 司寤：未设 SIWU_PASSWORD 时无需凭据；设了则用访问口令换 30 天会话 Cookie。
+    private static func validateSiwu(
+        baseURL: URL,
+        credential: IntegrationCredential
+    ) async throws -> IntegrationCredential {
+        let password = (credential.password ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let http = IntegrationHTTP(baseURL: baseURL, basePath: "/api")
+
+        if password.isEmpty {
+            let me: SiwuMe
+            do {
+                me = try await http.decoded(SiwuMe.self, "/me")
+            } catch {
+                throw IntegrationAPIError.decoding("司寤登录状态：\(error.localizedDescription)")
+            }
+            if me.authRequired && !me.authenticated {
+                throw IntegrationAPIError.server(code: -1, message: "该服务已启用访问口令，请填写访问口令")
+            }
+            _ = try await http.data("/stats")
+            var result = credential
+            result.sessionCookie = nil
+            result.sessionCookieName = nil
+            result.updatedAt = .now
+            return result
+        }
+
+        let body = try JSONEncoder().encode(SiwuLoginBody(password: password))
+        let (data, loginResponse) = try await IntegrationHTTP(baseURL: baseURL, basePath: "").raw(
+            "/api/login",
+            method: "POST",
+            body: body
+        )
+        switch loginResponse.statusCode {
+        case 200..<300:
+            break
+        case 401:
+            throw IntegrationAPIError.server(
+                code: 401,
+                message: IntegrationEnvelope.message(from: data) ?? "访问口令不正确"
+            )
+        default:
+            throw IntegrationAPIError.http(
+                status: loginResponse.statusCode,
+                message: IntegrationEnvelope.message(from: data)
+            )
+        }
+
+        guard let cookie = cookie(named: "siwu_session", from: loginResponse) else {
+            throw IntegrationAPIError.server(code: -1, message: "司寤没有返回会话 Cookie")
+        }
+        let authed = IntegrationHTTP(
+            baseURL: baseURL,
+            basePath: "/api",
+            cookie: "siwu_session=\(cookie)"
+        )
+        _ = try await authed.data("/stats")
+
+        var result = credential
+        result.password = password
+        result.sessionCookie = cookie
+        result.sessionCookieName = "siwu_session"
+        result.expiresAt = Date().addingTimeInterval(30 * 24 * 3600)
+        result.updatedAt = .now
+        return result
+    }
+
+    private static func cookie(named name: String, from response: HTTPURLResponse) -> String? {
+        var raw: String?
+        for (key, value) in response.allHeaderFields {
+            guard let key = key as? String, key.lowercased() == "set-cookie" else { continue }
+            raw = (raw.map { $0 + "\n" } ?? "") + String(describing: value)
+        }
+        guard let raw else { return nil }
+        let pattern = #"(?:^|\n)\s*"# + NSRegularExpression.escapedPattern(for: name) + #"=([^;\n]+)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(raw.startIndex..., in: raw)
+        guard let match = regex.firstMatch(in: raw, range: range),
+            let valueRange = Range(match.range(at: 1), in: raw)
+        else { return nil }
+        return String(raw[valueRange])
+    }
+
     // MARK: - 货殖
 
     private static func validateHuozhi(
@@ -131,7 +256,8 @@ enum IntegrationValidators {
         credential: IntegrationCredential
     ) async throws -> IntegrationCredential {
         guard let username = credential.username, !username.isEmpty,
-              let password = credential.password, !password.isEmpty else {
+            let password = credential.password, !password.isEmpty
+        else {
             throw IntegrationAPIError.server(code: -1, message: "请填写货殖账号和密码")
         }
 
@@ -154,7 +280,7 @@ enum IntegrationValidators {
 
         var result = credential
         result.jwt = payload.token
-        result.expiresAt = payload.expire_in.map { Date().addingTimeInterval(TimeInterval($0)) }
+        result.expiresAt = payload.expireIn.map { Date().addingTimeInterval(TimeInterval($0)) }
         result.updatedAt = .now
         return result
     }
@@ -166,7 +292,8 @@ enum IntegrationValidators {
         credential: IntegrationCredential
     ) async throws -> IntegrationCredential {
         guard let username = credential.username, !username.isEmpty,
-              let password = credential.password, !password.isEmpty else {
+            let password = credential.password, !password.isEmpty
+        else {
             throw IntegrationAPIError.server(code: -1, message: "请填写吾身账号和密码")
         }
 
@@ -223,7 +350,8 @@ enum IntegrationValidators {
         credential: IntegrationCredential
     ) async throws -> IntegrationCredential {
         guard let username = credential.username, !username.isEmpty,
-              let password = credential.password, !password.isEmpty else {
+            let password = credential.password, !password.isEmpty
+        else {
             throw IntegrationAPIError.server(code: -1, message: "请填写月汐账号和密码")
         }
 
@@ -275,7 +403,8 @@ enum IntegrationValidators {
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let range = NSRange(raw.startIndex..., in: raw)
         guard let match = regex.firstMatch(in: raw, range: range),
-              let valueRange = Range(match.range(at: 1), in: raw) else {
+            let valueRange = Range(match.range(at: 1), in: raw)
+        else {
             return nil
         }
         return String(raw[valueRange])

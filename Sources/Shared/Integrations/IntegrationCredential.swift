@@ -9,8 +9,10 @@ struct IntegrationCredential: Codable, Hashable, Sendable {
     var password: String?
     /// 登录换来的 JWT（货殖、吾身）。
     var jwt: String?
-    /// 月汐的会话 Cookie 值（不含 `session=` 前缀）。
+    /// 会话 Cookie 的值（不含 Cookie 名）。默认 Cookie 名为 `session`（月汐）。
     var sessionCookie: String?
+    /// 会话 Cookie 名；为空时按 `session` 处理（司寤为 `siwu_session`）。
+    var sessionCookieName: String?
     var expiresAt: Date?
     var updatedAt: Date?
 
@@ -20,6 +22,7 @@ struct IntegrationCredential: Codable, Hashable, Sendable {
         password: String? = nil,
         jwt: String? = nil,
         sessionCookie: String? = nil,
+        sessionCookieName: String? = nil,
         expiresAt: Date? = nil,
         updatedAt: Date? = nil
     ) {
@@ -28,6 +31,7 @@ struct IntegrationCredential: Codable, Hashable, Sendable {
         self.password = password
         self.jwt = jwt
         self.sessionCookie = sessionCookie
+        self.sessionCookieName = sessionCookieName
         self.expiresAt = expiresAt
         self.updatedAt = updatedAt
     }
@@ -41,10 +45,8 @@ struct IntegrationCredential: Codable, Hashable, Sendable {
             !(value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         if hasSecret { return false }
-        let hasLogin = [username, password].allSatisfy { value in
-            !(value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        return !hasLogin
+        // 口令型登录（例如司寤）只需要密码；账号密码型仍要求两者齐全才算已配置。
+        return (password ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var bearer: String {
@@ -53,7 +55,7 @@ struct IntegrationCredential: Codable, Hashable, Sendable {
 
     var cookieHeader: String? {
         guard let sessionCookie, !sessionCookie.isEmpty else { return nil }
-        return "session=\(sessionCookie)"
+        return "\(sessionCookieName ?? "session")=\(sessionCookie)"
     }
 
     var isExpired: Bool {

@@ -83,6 +83,10 @@ final class QiansiModel {
             async let anniversaries = client.anniversaries()
             async let reminders = client.upcomingReminders()
             async let events = client.events(from: .now, to: to)
+            async let monthly = client.statsByMonth(months: 12)
+            async let grades = client.gradeDistribution()
+            async let suggestions = client.suggestions()
+            async let timeline = client.globalTimeline(limit: 12)
             let stats = try? await client.dashboard()
 
             let value = QiansiSnapshot(
@@ -90,7 +94,11 @@ final class QiansiModel {
                 anniversaries: try await anniversaries,
                 reminders: try await reminders,
                 events: try await events,
-                stats: stats
+                stats: stats,
+                monthly: try? await monthly,
+                grades: try? await grades,
+                suggestions: try? await suggestions,
+                timeline: try? await timeline
             )
             snapshot = value
             lastUpdated = .now
@@ -145,12 +153,14 @@ final class QiansiModel {
             do {
                 detail.introPath = try await client.personIntroPath(id: personID)
             } catch {
-                detail.introPathError = (error as? IntegrationAPIError)?.userMessage
+                detail.introPathError =
+                    (error as? IntegrationAPIError)?.userMessage
                     ?? error.localizedDescription
             }
             personDetail = detail
         } catch {
-            personDetailError = (error as? IntegrationAPIError)?.userMessage
+            personDetailError =
+                (error as? IntegrationAPIError)?.userMessage
                 ?? error.localizedDescription
             center.reportError(error, for: "qiansi")
         }
@@ -171,7 +181,8 @@ final class QiansiModel {
             globalSearchResults = try await client.search(query: trimmed)
         } catch {
             globalSearchResults = []
-            globalSearchError = (error as? IntegrationAPIError)?.userMessage
+            globalSearchError =
+                (error as? IntegrationAPIError)?.userMessage
                 ?? error.localizedDescription
         }
     }
@@ -394,7 +405,8 @@ final class QiansiModel {
 
     var people: [QiansiPerson] {
         if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let searchResults {
+            let searchResults
+        {
             return searchResults
         }
         return snapshot?.people ?? []
@@ -425,7 +437,8 @@ final class QiansiModel {
 
         for event in snapshot.events {
             guard let date = QiansiLocalDate.parse(event.eventDate),
-                  date >= today else { continue }
+                date >= today
+            else { continue }
             let names = event.participants?.map(\.name).joined(separator: "、") ?? ""
             let subtitle = [event.location, names]
                 .compactMap { $0 }
@@ -551,7 +564,8 @@ final class QiansiModel {
                 return nil
             }
             guard reminder.status != "done",
-                  let dueAt = QiansiLocalDate.parse(reminder.dueAt) else { return nil }
+                let dueAt = QiansiLocalDate.parse(reminder.dueAt)
+            else { return nil }
             return CustomReminderInput(
                 id: reminder.id,
                 title: reminder.title,

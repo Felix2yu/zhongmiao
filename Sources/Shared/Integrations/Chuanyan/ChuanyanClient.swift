@@ -17,6 +17,14 @@ struct ChuanyanClient: Sendable {
         var messages: [ChuanyanMessage]
     }
 
+    private struct DeliveryPage: Decodable {
+        var deliveries: [ChuanyanDelivery]
+    }
+
+    private struct RulePage: Decodable {
+        var rules: [ChuanyanRule]
+    }
+
     private struct BatchReadBody: Encodable {
         let ids: [String]
         let action: String
@@ -57,7 +65,7 @@ struct ChuanyanClient: Sendable {
                 query: [
                     URLQueryItem(name: "since_time", value: since),
                     URLQueryItem(name: "after", value: String(after)),
-                    URLQueryItem(name: "limit", value: "200")
+                    URLQueryItem(name: "limit", value: "200"),
                 ]
             )
             let payload = try IntegrationEnvelope.unwrapCode(data)
@@ -80,7 +88,7 @@ struct ChuanyanClient: Sendable {
             "/hub/messages",
             query: [
                 URLQueryItem(name: "q", value: query),
-                URLQueryItem(name: "limit", value: "50")
+                URLQueryItem(name: "limit", value: "50"),
             ]
         )
         let payload = try IntegrationEnvelope.unwrapCode(data)
@@ -88,6 +96,42 @@ struct ChuanyanClient: Sendable {
             return try JSONDecoder().decode(SearchPage.self, from: payload).messages.filter(\.isDeliverable)
         } catch {
             throw IntegrationAPIError.decoding("传言搜索：\(error.localizedDescription)")
+        }
+    }
+
+    /// 中枢统计概览（`GET /api/v1/overview`）。
+    func overview() async throws -> ChuanyanOverview {
+        let data = try await http.data("/overview")
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        do {
+            return try JSONDecoder().decode(ChuanyanOverview.self, from: payload)
+        } catch {
+            throw IntegrationAPIError.decoding("传言概览：\(error.localizedDescription)")
+        }
+    }
+
+    /// 投递记录（`GET /api/v1/deliveries`）。
+    func deliveries(limit: Int = 20) async throws -> [ChuanyanDelivery] {
+        let data = try await http.data(
+            "/deliveries",
+            query: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        do {
+            return try JSONDecoder().decode(DeliveryPage.self, from: payload).deliveries
+        } catch {
+            throw IntegrationAPIError.decoding("传言投递记录：\(error.localizedDescription)")
+        }
+    }
+
+    /// 转发规则列表（`GET /api/v1/rules`，只读展示）。
+    func rules() async throws -> [ChuanyanRule] {
+        let data = try await http.data("/rules")
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        do {
+            return try JSONDecoder().decode(RulePage.self, from: payload).rules
+        } catch {
+            throw IntegrationAPIError.decoding("传言规则：\(error.localizedDescription)")
         }
     }
 

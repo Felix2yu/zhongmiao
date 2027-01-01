@@ -139,6 +139,17 @@ public enum ServiceCatalog {
             container: "qiansi"
         ),
         ServiceDefinition(
+            id: "siwu",
+            name: "司寤",
+            summary: "网页转 RSS 与变更通知",
+            symbol: "dot.radiowaves.left.and.right",
+            tint: "7E9E3E",
+            category: .knowledge,
+            kind: .web,
+            defaultPort: 8788,
+            container: "siwu"
+        ),
+        ServiceDefinition(
             id: "yuexi",
             name: "月汐",
             summary: "周期与身体记录",
@@ -148,6 +159,28 @@ public enum ServiceCatalog {
             kind: .pwa,
             defaultPort: 8080,
             container: "yuexi"
+        ),
+        ServiceDefinition(
+            id: "guanfu",
+            name: "观复",
+            summary: "个人数据按天聚合",
+            symbol: "calendar.day.timeline.left",
+            tint: "A06A4E",
+            category: .life,
+            kind: .web,
+            defaultPort: 8788,
+            container: "guanfu"
+        ),
+        ServiceDefinition(
+            id: "zhichang",
+            name: "知常",
+            summary: "Apple Health 数据平台",
+            symbol: "heart.text.square",
+            tint: "C94F4F",
+            category: .life,
+            kind: .pwa,
+            defaultPort: 8787,
+            container: "zhichang"
         ),
         ServiceDefinition(
             id: "chuanyan",
@@ -160,6 +193,17 @@ public enum ServiceCatalog {
             defaultPort: 8090,
             container: "chuanyan",
             notificationsEnabledByDefault: true
+        ),
+        ServiceDefinition(
+            id: "feixi",
+            name: "飞檄",
+            summary: "定时任务死信与心跳监控",
+            symbol: "timer",
+            tint: "D97706",
+            category: .infrastructure,
+            kind: .pwa,
+            defaultPort: 8080,
+            container: "feixi"
         ),
         ServiceDefinition(
             id: "qbhive",

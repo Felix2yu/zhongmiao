@@ -17,23 +17,28 @@
 | 应用 | id | 优先级 | 鉴权 | 原生可读 | 原生可写 | 提醒 |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | 货殖 | `huozhi` | P0 | 账号密码 → JWT | 资产、信用卡账单、预算、分类、书籍、流水（关键词/类型/账户/分类/时间筛选与分页）、收支统计与分类占比、资产时间线 | 支出、收入、转账、信用卡还款、编辑/删除流水与回收站恢复、预算新建/编辑/删除、新建账本 | 关 |
-| 牵丝 | `qiansi` | P0 | 可选 Bearer | 联系人、联系人详情（时间线/亲密度/认识路径/自定义字段）、全局搜索、纪念日、提醒、约会、统计 | 新建纪念日/约会、编辑纪念日/约会、编辑联系人、新建/删除提醒、归档、完成提醒 | 开（09:00） |
+| 牵丝 | `qiansi` | P0 | 可选 Bearer | 联系人、联系人详情（时间线/亲密度/认识路径/自定义字段）、全局搜索、纪念日、提醒、约会、统计、智能建议、月度活跃与关系分布、全局时间线 | 新建纪念日/约会、编辑纪念日/约会、编辑联系人、新建/删除提醒、归档、完成提醒 | 开（09:00） |
 | 青野集 | `qingye` | P0 | 无 | 房间、植物、全部养护任务（含已停用）、养护记录与筛选、养护指南、养护照片、提醒与摘要设置 | 完成/推迟任务、记浇水施肥、新建/编辑/删除植物、房间增删改、植物头像与养护照片上传、修改工作日/摘要时刻/通知地址 | 开（08:00） |
 | 幕间 | `mujian` | P1 | 可选 Bearer | 未来演出、全部记录与搜索、详情、看板与分布、日历视图、年度分析、照片、剧种/演员/场馆 | 录入演出、编辑演出与评分、批量删除记录、标记已观看、票根/现场照、剧种/演员/场馆增删改 | 沿用 `ShowScheduler` |
 | 吾身 | `diarum` | P1 | 账号密码 → JWT | 按日期读日记、最近日记、搜索与场景筛选、往年今日/随机日记、月历、连续天数、媒体库与回收站 | 写/改当天正文、心情/场景/标签、插入照片、媒体恢复与回收站清理、AI 润色 | 开（21:00） |
-| 慎始 | `shenshi` | P1 | 可选 Bearer | 今日/逾期任务、搜索筛选、任务详情与子任务、清单/分组/标签、每日复盘、习惯、到期提醒、统计 | 完成任务、习惯打卡、新建/编辑/删除任务、增删与勾选子任务、增删清单/分组/标签、写入复盘、批量完成/删除 | 开（09:00） |
+| 慎始 | `shenshi` | P1 | 可选 Bearer | 今日/逾期任务、搜索筛选、任务详情与子任务、清单/分组/标签、每日复盘、习惯、到期提醒、统计、专注记录、操作历史 | 完成任务、习惯打卡、新建/编辑/删除任务、增删与勾选子任务、增删清单/分组/标签、写入复盘、批量完成/删除 | 开（09:00） |
 | 蜂巢 | `qbhive` | P1 | 可选 Bearer | 统计、种子列表与排序、种子详情（含路径/分类/磁力）、全局限速规则、RSS 状态 | 添加下载（magnet/URL）、暂停/继续、校验、删除任务（可选删除文件）、单任务与全局限速 | 关 |
-| 传言 | `chuanyan` | P1 | Bearer | 主题、时间线、消息详情、搜索、优先级筛选 | 标记已读、批量已读/删除、删除消息、发布消息 | 关 |
+| 传言 | `chuanyan` | P1 | Bearer | 主题、时间线、消息详情、搜索、优先级筛选、中枢统计概览、投递记录、转发规则（只读） | 标记已读、批量已读/删除、删除消息、发布消息 | 关 |
 | 月汐 | `yuexi` | P1 | 账号密码 → 会话 | 周期倒计时、异常、通知状态、跨月记录历史、每日记录、周期统计 | 记录人/经期记录增删改、日记录入 | 开（09:00，脱敏） |
 | 拾帧集 | `bili-history` | P2 | 无 | 今日观看、历史、月度统计、热力图 | 搜索/筛选、视频详情、编辑备注、删除观看记录（按 bvid 软删） | 关 |
 | 察新 | `chaxin` | P2 | 无 | 完整仓库列表与搜索、Release、通知历史与状态筛选、未读计数 | 添加/删除仓库、暂停/恢复监控、GitHub Token、立即检查、重发失败通知 | 关 |
 | 流霞 | `liuxia` | P2 | 无 | 今日/明日朝霞晚霞、排行 | — | 关 |
+| 飞檄 | `feixi` | P1 | 可选 Bearer | 检查项列表与状态汇总、搜索筛选、检查详情（周期/宽限期/通道）、最近心跳记录与 7 天状态翻转 | 暂停/恢复监控 | 关 |
+| 观复 | `guanfu` | P1 | 无 | 近 30 天概览（收支合计/逐日趋势/来源分布）、时间轴事件与搜索筛选、事件详情、数据源同步状态、逐次同步历史 | 手动触发全量/单源同步 | 关 |
+| 司寤 | `siwu` | P1 | 可选访问口令 → 会话 Cookie | 概览统计、监控源列表与调度状态、源详情与订阅地址、源条目、运行记录、通知投递记录 | 立即运行源、删除条目 | 关 |
+| 知常 | `zhichang` | P2 | 可选 Bearer | 今日概览与昨日对比、指标基线对比、指标趋势（近 30 天）、睡眠记录、单晚睡眠分期与夜间生理指标、运动记录、运动心率曲线、心电记录、数据覆盖、数据来源与同步状态 | — | 关 |
 | whoami | `whoami` | 网页 | 无 | — | — | — |
 | 图切 | `tuqie` | 网页 | 可选 Basic | — | — | — |
 | 风月 | `fengyue` | 网页 | 可选 Bearer | — | — | — |
 
 whoami 的结论依赖浏览器 JS 与 Client Hints，原生请求只能看到服务端头，结论会失真；
-图切的核心是交互式切图且无持久数据；风月暂未提供原生界面。三者保留网页版。
+图切的核心是交互式切图且无持久数据；风月保留网页版。三者保留网页版。
+其余 16 个应用提供原生界面（P0 3 个、P1 9 个、P2 4 个）。
 
 矩阵事实来源是 `IntegrationCatalog.all`，与 `ServiceCatalog.all` 一对一（`validate()` 会拦住
 缺项、重复、以及给网页版应用声明原生能力）。两者刻意分开：`ServiceCatalog` 描述「怎么访问」，
@@ -45,8 +50,8 @@ whoami 的结论依赖浏览器 JS 与 Client Hints，原生请求只能看到�
 SwiftUI
   NativeServiceScreen（路由壳）
     ├─ HuozhiScreen / QiansiScreen / QingyeScreen      P0，各自 Model
-    ├─ MujianScreen … YuexiScreen                      P1，读屏 + 轻写
-    └─ BiliHistoryScreen / ChaxinScreen / LiuxiaScreen P2，只读
+    ├─ MujianScreen … SiwuScreen                       P1，读屏 + 轻写
+    └─ BiliHistoryScreen / ChaxinScreen / LiuxiaScreen / ZhichangScreen P2，只读
   ServiceConfigView / ServiceSettingsListView / SecretField / IntegrationStatusBanner
         │
 IntegrationCenter（@MainActor @Observable，AppModel 持有）
@@ -66,7 +71,7 @@ ZhongmiaoCore（纯 Foundation，可单测）
 | :-- | :-- |
 | `Packages/ZhongmiaoCore/Sources/ZhongmiaoCore/Integration/` | 注册表、分流、信封、提醒预算、业务纯逻辑 |
 | `Sources/Shared/Integrations/` | 凭据、HTTP、缓存、中心、调度、各应用 Client 与 Model |
-| `Sources/Shared/Features/Native/` | 12 个原生页、路由壳、横幅、菜单、刷新修饰器 |
+| `Sources/Shared/Features/Native/` | 16 个原生页、路由壳、横幅、菜单、刷新修饰器 |
 | `Sources/Shared/Features/Settings/` | 接入配置列表与 `SecretField` |
 
 关键约束：`ZhongmiaoCore` 仍只依赖 Foundation。所有易错逻辑（时间解析、提醒排程、
@@ -115,7 +120,7 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 - 钥匙串 service：`im.yufei.zhongmiao.integrations`；account 是应用 id（`huozhi`）或
   `legacy.mujian` / `legacy.ntfy`（传言访问令牌沿用此账号）/ `legacy.relay`。
 - 值是 `IntegrationCredential` 的 JSON：`token` / `username` / `password` / `jwt` /
-  `sessionCookie` / `expiresAt` / `updatedAt`。
+  `sessionCookie` / `sessionCookieName` / `expiresAt` / `updatedAt`。
 - 可访问性 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`，不同步 iCloud。
 - macOS 先试数据保护钥匙串，遇 `errSecMissingEntitlement` / `errSecParam` 退回传统钥匙串。
 - **任何钥匙串失败都直接报错，绝不回退明文**。
@@ -153,9 +158,18 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 | 拾帧集 / 察新 / 流霞 | `GET /api/health` |
 | whoami / 图切 | `GET /api/whoami` / `GET /api/health`（仅用于连通性） |
 | 风月 | `GET /api/stats`（仅用于连通性） |
+| 飞檄 | `GET /api/v3/checks/`（可选 Bearer，对应 `FEIXI_TOKEN`） |
+| 观复 | `GET /healthz` |
+| 司寤 | `GET /api/me` → 需要口令则 `POST /api/login` 换 `siwu_session` 会话 Cookie（30 天）→ `GET /api/stats` |
+| 知常 | `GET /api/metrics`（可选 Bearer，对应 `ZHICHANG_TOKEN`） |
+
+鉴权类型有 `.none` / `.bearerToken` / `.login` / `.sessionCookie` / `.passcode` 五种。
+访问口令（`.passcode`，目前用于司寤的 `SIWU_PASSWORD`）在接入设置里填写一次，验证成功即换取
+`siwu_session` 会话 Cookie 并随凭据保存；口令与 Cookie 都只进钥匙串。服务端未配置口令时留空即可。
 
 保存策略是**先验证、后落库**：验证失败不会覆盖现有可用凭据。`credentialOptional` 为真的应用
-（牵丝、幕间、慎始、蜂巢）允许空令牌保存，因为服务端不校验时令牌本来就可以为空；传言必须带令牌。
+（牵丝、幕间、慎始、蜂巢、飞檄、司寤、知常）允许空凭据保存/验证，因为服务端不校验时令牌本来就可以为空
+（司寤在启用口令时会给出「请填写访问口令」的明确提示）；传言必须带令牌。
 
 401 的处理：登录型应用先用钥匙串里的账号密码静默重登一次，仍失败才标 `.expired`。
 密码只进钥匙串，不进日志、不进对话。
@@ -167,8 +181,8 @@ xcrun simctl launch --terminate-running-process booted im.yufei.zhongmiao
 - 基址来自 `ServiceURLResolver`（`AppModel.url(for:)`），三种地址模式与逐服务覆盖照旧。
 - 15s 请求超时 / 30s 资源超时，UA `Zhongmiao/0.1`，强制 `Accept: application/json`，
   `requestCachePolicy = .reloadIgnoringLocalCacheData`。
-- `httpShouldSetCookies = false`：月汐的会话 Cookie 手动从钥匙串取、写成 `Cookie: session=…`，
-  不污染全局 Cookie 罐，也就不会和 WebView 的登录态互相踩。
+- `httpShouldSetCookies = false`：月汐与司寤的会话 Cookie 手动从钥匙串取、写成 `Cookie: session=…`
+  或 `Cookie: siwu_session=…`，不污染全局 Cookie 罐，也就不会和 WebView 的登录态互相踩。
 - 写请求**不自动重试**。GET 只提供一次手动重试入口。
 - 响应是 HTML 就抛 `.notJSON`（牵丝未知路径会回 SPA HTML，不识别会被误判成解析失败）。
 - 错误统一为 `IntegrationAPIError`：`.unauthorized` / `.forbidden` / `.rateLimited(retryAfter:)` /

@@ -33,85 +33,123 @@ struct ChuanyanScreen: View {
         @Bindable var store = store
 
         ScrollViewReader { proxy in
-        List {
-            if let state = bannerState {
-                Section {
-                    IntegrationStatusBanner(
-                        state: state,
-                        error: store.error ?? store.center.lastErrors["chuanyan"],
-                        onConfigure: { showCredential = true },
-                        onRetry: { Task { await store.refresh() } },
-                        isOffline: !model.network.isOnline
-                    )
-                    .listRowInsets(EdgeInsets())
-                }
-            }
-
-            Section {
-                topicChips
-                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-            }
-
-            if store.visibleMessages.isEmpty {
-                Section {
-                    EmptyStateView(
-                        symbol: "tray",
-                        title: store.query.isEmpty ? "这个主题还没有消息" : "没有搜索结果",
-                        message: store.query.isEmpty ? "传言里没有可显示的消息。" : "换个关键词试试。"
-                    )
-                    .listRowBackground(Color.clear)
-                }
-            } else {
-                Section {
-                    ForEach(store.visibleMessages, id: \.id) { message in
-                        messageRow(message)
-                            .id(message.id)
+            List {
+                if let state = bannerState {
+                    Section {
+                        IntegrationStatusBanner(
+                            state: state,
+                            error: store.error ?? store.center.lastErrors["chuanyan"],
+                            onConfigure: { showCredential = true },
+                            onRetry: { Task { await store.refresh() } },
+                            isOffline: !model.network.isOnline
+                        )
+                        .listRowInsets(EdgeInsets())
                     }
-                } header: {
-                    HStack {
-                        Text(store.query.isEmpty ? (store.selectedTopic ?? "消息") : "搜索结果")
-                        Spacer()
-                        if store.query.isEmpty, store.messages.contains(where: { !$0.isRead }) {
-                            Button("全部标记已读") {
-                                Task { await store.markAllRead() }
+                }
+
+                Section {
+                    topicChips
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                }
+
+                if store.visibleMessages.isEmpty {
+                    Section {
+                        EmptyStateView(
+                            symbol: "tray",
+                            title: store.query.isEmpty ? "这个主题还没有消息" : "没有搜索结果",
+                            message: store.query.isEmpty ? "传言里没有可显示的消息。" : "换个关键词试试。"
+                        )
+                        .listRowBackground(Color.clear)
+                    }
+                } else {
+                    Section {
+                        ForEach(store.visibleMessages, id: \.id) { message in
+                            messageRow(message)
+                                .id(message.id)
+                        }
+                    } header: {
+                        HStack {
+                            Text(store.query.isEmpty ? (store.selectedTopic ?? "消息") : "搜索结果")
+                            Spacer()
+                            if store.query.isEmpty, store.messages.contains(where: { !$0.isRead }) {
+                                Button("全部标记已读") {
+                                    Task { await store.markAllRead() }
+                                }
+                                .zmFont(.caption)
+                                .buttonStyle(.borderless)
                             }
-                            .zmFont(.caption)
-                            .buttonStyle(.borderless)
                         }
                     }
                 }
-            }
 
-            Section {
-                NavigationLink {
-                    ServiceScreen(service: service, initialURL: baseURL)
-                } label: {
-                    Label("打开网页版", systemImage: "safari")
+                if let overview = store.overview {
+                    Section {
+                        overviewGrid(overview)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+                    } header: {
+                        Text("中枢概览")
+                    } footer: {
+                        overviewFooter(overview)
+                    }
                 }
-            } footer: {
-                Text("发布消息、浏览、搜索、标记已读与删除都可在原生完成；令牌、转发规则与投递记录仍在网页版。")
+
+                if !store.deliveries.isEmpty {
+                    Section {
+                        ForEach(store.deliveries.prefix(8)) { delivery in
+                            deliveryRow(delivery)
+                        }
+                    } header: {
+                        Text("投递记录 · 最近 8 条")
+                    } footer: {
+                        Text("规则的投递结果；失败重试与完整列表仍在网页版。")
+                    }
+                }
+
+                if !store.rules.isEmpty {
+                    Section {
+                        ForEach(store.rules.prefix(5)) { rule in
+                            ruleRow(rule)
+                        }
+                    } header: {
+                        Text("转发规则 · 共 \(store.rules.count) 条")
+                    } footer: {
+                        Text("规则为只读展示；新建、编辑与启停在网页版。")
+                    }
+                }
+
+                Section {
+                    NavigationLink {
+                        ServiceScreen(service: service, initialURL: baseURL)
+                    } label: {
+                        Label("打开网页版", systemImage: "safari")
+                    }
+                } footer: {
+                    Text("发布消息、浏览、搜索、标记已读与删除都可在原生完成；令牌管理仍在网页版。")
+                }
             }
-        }
-        .onChange(of: store.expandedID) { _, newValue in
-            guard let newValue else { return }
-            withAnimation(.easeInOut(duration: 0.2)) {
-                proxy.scrollTo(newValue, anchor: .center)
+            .onChange(of: store.expandedID) { _, newValue in
+                guard let newValue else { return }
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    proxy.scrollTo(newValue, anchor: .center)
+                }
             }
-        }
         }
         .navigationTitle(service.name)
         .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
         #endif
         .searchable(text: $store.query, prompt: "搜索传言消息")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Picker("优先级", selection: Binding(
-                        get: { store.priorityFilter },
-                        set: { store.priorityFilter = $0 }
-                    )) {
+                    Picker(
+                        "优先级",
+                        selection: Binding(
+                            get: { store.priorityFilter },
+                            set: { store.priorityFilter = $0 }
+                        )
+                    ) {
                         ForEach(ChuanyanModel.PriorityFilter.allCases) { item in
                             Text(item.title).tag(item)
                         }
@@ -259,6 +297,125 @@ struct ChuanyanScreen: View {
         }
     }
 
+    private func overviewFooter(_ overview: ChuanyanOverview) -> Text {
+        var parts: [String] = []
+        if overview.pendingDeliveries > 0 {
+            parts.append("待投递 \(overview.pendingDeliveries) 条")
+        }
+        if let version = overview.version, !version.isEmpty {
+            parts.append("服务端 \(version)")
+        }
+        return Text(parts.isEmpty ? "消息与主题总量来自传言中枢。" : parts.joined(separator: " · "))
+    }
+
+    private func overviewGrid(_ overview: ChuanyanOverview) -> some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+            spacing: 10
+        ) {
+            overviewCell("主题", "\(overview.topics)", "square.stack.3d.up", .accentColor)
+            overviewCell("消息", formatCount(overview.messages), "bubble.left.and.bubble.right", .blue)
+            overviewCell("未读", formatCount(overview.unread), "envelope.badge", .orange)
+            overviewCell("附件", formatCount(overview.attachments), "paperclip", .purple)
+        }
+    }
+
+    private func formatCount(_ value: Int) -> String {
+        value >= 10000 ? String(format: "%.1f 万", Double(value) / 10000) : "\(value)"
+    }
+
+    private func overviewCell(_ title: String, _ value: String, _ symbol: String, _ tint: Color) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .zmFont(.subheadline)
+                .foregroundStyle(tint)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .zmFont(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .zmFont(.subheadline, weight: .semibold, monospacedDigit: true)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func deliveryRow(_ delivery: ChuanyanDelivery) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                CapsuleTag(text: delivery.statusTitle, tint: delivery.statusTint)
+                Text(delivery.ruleName.isEmpty ? "规则 #\(delivery.ruleID)" : delivery.ruleName)
+                    .zmFont(.subheadline, weight: .medium)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let date = delivery.createdDate {
+                    Text(RelativeTime.short(date))
+                        .zmFont(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            HStack(spacing: 6) {
+                Text("第 \(delivery.attempts)/\(delivery.maxAttempts) 次")
+                    .zmFont(.caption2, monospacedDigit: true)
+                    .foregroundStyle(.secondary)
+                if let status = delivery.lastHTTPStatus {
+                    Text("HTTP \(status)")
+                        .zmFont(.caption2, monospacedDigit: true)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            if let error = delivery.lastError, !error.isEmpty {
+                Text(error)
+                    .zmFont(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 1)
+    }
+
+    private func ruleRow(_ rule: ChuanyanRule) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(rule.name)
+                    .zmFont(.subheadline, weight: .medium)
+                    .lineLimit(1)
+                CapsuleTag(text: rule.enabled ? "启用" : "停用", tint: rule.enabled ? .green : .secondary)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 6) {
+                Text(rule.actionTitle)
+                    .zmFont(.caption2)
+                    .foregroundStyle(.secondary)
+                if let topic = rule.targetTopic, !topic.isEmpty {
+                    Text("→ \(topic)")
+                        .zmFont(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if rule.minPriority > 0 {
+                    Text("优先级 ≥ \(rule.minPriority)")
+                        .zmFont(.caption2, monospacedDigit: true)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 0)
+            }
+            if !rule.sourcePattern.isEmpty {
+                Text(rule.sourcePattern)
+                    .zmFont(.caption2, monospacedDigit: true)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 1)
+    }
+
     private func messageRow(_ message: ChuanyanMessage) -> some View {
         let expanded = store.expandedID == message.id
         return VStack(alignment: .leading, spacing: 7) {
@@ -274,14 +431,16 @@ struct ChuanyanScreen: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         if store.isSelecting {
-                            Image(systemName: store.selectedIDs.contains(message.id)
-                                ? "checkmark.circle.fill"
-                                : "circle")
-                                .foregroundStyle(
-                                    store.selectedIDs.contains(message.id)
-                                        ? Color.accentColor
-                                        : Color.secondary
-                                )
+                            Image(
+                                systemName: store.selectedIDs.contains(message.id)
+                                    ? "checkmark.circle.fill"
+                                    : "circle"
+                            )
+                            .foregroundStyle(
+                                store.selectedIDs.contains(message.id)
+                                    ? Color.accentColor
+                                    : Color.secondary
+                            )
                         } else if !message.isRead {
                             Circle()
                                 .fill(Color.accentColor)
@@ -409,7 +568,7 @@ private struct ChuanyanComposeView: View {
             }
             .navigationTitle("发布消息")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -509,7 +668,7 @@ private struct ChuanyanMessageDetailSheet: View {
             }
             .navigationTitle("消息详情")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -36,7 +36,7 @@ struct QiansiClient: Sendable {
             query: [
                 URLQueryItem(name: "from", value: QiansiLocalDate.dayString(from)),
                 URLQueryItem(name: "to", value: QiansiLocalDate.dayString(to)),
-                URLQueryItem(name: "limit", value: "50")
+                URLQueryItem(name: "limit", value: "50"),
             ],
             keys: ["events", "items"]
         )
@@ -48,6 +48,52 @@ struct QiansiClient: Sendable {
             return try JSONDecoder().decode(QiansiStats.self, from: data)
         } catch {
             throw IntegrationAPIError.decoding("牵丝看板：\(error.localizedDescription)")
+        }
+    }
+
+    /// 月度活跃统计（GET /api/v1/dashboard/by-month）。
+    func statsByMonth(months: Int = 12) async throws -> [QiansiMonthStat] {
+        let data = try await http.data(
+            "/dashboard/by-month",
+            query: [URLQueryItem(name: "months", value: String(months))]
+        )
+        do {
+            return try JSONDecoder().decode([QiansiMonthStat].self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("牵丝月度统计：\(error.localizedDescription)")
+        }
+    }
+
+    /// 关系等级分布（GET /api/v1/dashboard/grade-distribution）。
+    func gradeDistribution() async throws -> [QiansiGradeDist] {
+        let data = try await http.data("/dashboard/grade-distribution")
+        do {
+            return try JSONDecoder().decode([QiansiGradeDist].self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("牵丝关系分布：\(error.localizedDescription)")
+        }
+    }
+
+    /// 智能建议（GET /api/v1/dashboard/suggestions）。
+    func suggestions() async throws -> [QiansiSuggestion] {
+        let data = try await http.data("/dashboard/suggestions")
+        do {
+            return try JSONDecoder().decode([QiansiSuggestion].self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("牵丝智能建议：\(error.localizedDescription)")
+        }
+    }
+
+    /// 全局时间线（GET /api/v1/dashboard/timeline）。
+    func globalTimeline(limit: Int = 12) async throws -> [QiansiTimelineItem] {
+        let data = try await http.data(
+            "/dashboard/timeline",
+            query: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        do {
+            return try JSONDecoder().decode([QiansiTimelineItem].self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("牵丝时间线：\(error.localizedDescription)")
         }
     }
 
@@ -157,7 +203,8 @@ struct QiansiClient: Sendable {
         object["participant_ids"] = participantIDs
         object["summary"] = summary
         // 地点未改动就保留原来的多地点结构；改过才替换成单条。
-        let existingLocation = (object["location"] as? String)
+        let existingLocation =
+            (object["location"] as? String)
             ?? ((object["locations"] as? [String]) ?? []).joined(separator: " · ")
         let trimmedLocation = location.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedLocation != existingLocation {
@@ -169,7 +216,7 @@ struct QiansiClient: Sendable {
         for key in [
             "participants", "expenses", "bills", "type_name", "type_color",
             "bill_count", "created_at", "updated_at", "expense_transaction_id",
-            "gift_transaction_id"
+            "gift_transaction_id",
         ] {
             object.removeValue(forKey: key)
         }
@@ -178,7 +225,8 @@ struct QiansiClient: Sendable {
         object.removeValue(forKey: "expense_fen")
         object.removeValue(forKey: "expense_person_id")
         if bills.isEmpty,
-           let own = expenses.first(where: { ($0["id"] as? String) == ownExpenseID }) {
+            let own = expenses.first(where: { ($0["id"] as? String) == ownExpenseID })
+        {
             object["expense_fen"] = own["amount_fen"] as? Int ?? 0
             if let person = own["person_id"] as? String, !person.isEmpty {
                 object["expense_person_id"] = person
@@ -234,7 +282,7 @@ struct QiansiClient: Sendable {
             "/search",
             query: [
                 URLQueryItem(name: "q", value: query),
-                URLQueryItem(name: "limit", value: String(limit))
+                URLQueryItem(name: "limit", value: String(limit)),
             ],
             keys: ["results", "items"]
         )

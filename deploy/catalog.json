@@ -132,6 +132,18 @@
     "summary" : "关系与脉络整理"
   },
   {
+    "category" : "knowledge",
+    "container" : "siwu",
+    "id" : "siwu",
+    "kind" : "web",
+    "name" : "司寤",
+    "offline" : false,
+    "path" : "/",
+    "port" : 8788,
+    "subdomain" : "siwu",
+    "summary" : "网页转 RSS 与变更通知"
+  },
+  {
     "category" : "life",
     "container" : "yuexi",
     "id" : "yuexi",
@@ -144,6 +156,30 @@
     "summary" : "周期与身体记录"
   },
   {
+    "category" : "life",
+    "container" : "guanfu",
+    "id" : "guanfu",
+    "kind" : "web",
+    "name" : "观复",
+    "offline" : false,
+    "path" : "/",
+    "port" : 8788,
+    "subdomain" : "guanfu",
+    "summary" : "个人数据按天聚合"
+  },
+  {
+    "category" : "life",
+    "container" : "zhichang",
+    "id" : "zhichang",
+    "kind" : "pwa",
+    "name" : "知常",
+    "offline" : true,
+    "path" : "/",
+    "port" : 8787,
+    "subdomain" : "zhichang",
+    "summary" : "Apple Health 数据平台"
+  },
+  {
     "category" : "infrastructure",
     "container" : "chuanyan",
     "id" : "chuanyan",
@@ -154,6 +190,18 @@
     "port" : 8090,
     "subdomain" : "chuanyan",
     "summary" : "个人通知与消息桥"
+  },
+  {
+    "category" : "infrastructure",
+    "container" : "feixi",
+    "id" : "feixi",
+    "kind" : "pwa",
+    "name" : "飞檄",
+    "offline" : true,
+    "path" : "/",
+    "port" : 8080,
+    "subdomain" : "feixi",
+    "summary" : "定时任务死信与心跳监控"
   },
   {
     "category" : "infrastructure",

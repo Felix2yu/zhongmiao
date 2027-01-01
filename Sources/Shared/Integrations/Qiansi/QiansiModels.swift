@@ -291,6 +291,73 @@ struct QiansiSnapshot: Codable, Sendable {
     var reminders: [QiansiReminder]
     var events: [QiansiEvent]
     var stats: QiansiStats?
+    var monthly: [QiansiMonthStat]?
+    var grades: [QiansiGradeDist]?
+    var suggestions: [QiansiSuggestion]?
+    var timeline: [QiansiTimelineItem]?
+}
+
+/// 月度活跃统计（GET /api/v1/dashboard/by-month）。
+struct QiansiMonthStat: Codable, Hashable, Sendable, Identifiable {
+    var month: String
+    var eventCount: Int
+    var memoCount: Int
+    var txCount: Int
+
+    var id: String { month }
+
+    enum CodingKeys: String, CodingKey {
+        case month
+        case eventCount = "event_count"
+        case memoCount = "memo_count"
+        case txCount = "tx_count"
+    }
+
+    var total: Int { eventCount + memoCount + txCount }
+
+    var title: String {
+        guard month.count >= 7 else { return month }
+        let parts = month.split(separator: "-")
+        if parts.count == 2 {
+            return "\(parts[1]) 月"
+        }
+        return month
+    }
+
+    var year: String { month.count >= 4 ? String(month.prefix(4)) : "" }
+}
+
+/// 关系等级分布（GET /api/v1/dashboard/grade-distribution）。
+struct QiansiGradeDist: Codable, Hashable, Sendable, Identifiable {
+    var grade: Int
+    var count: Int
+
+    var id: Int { grade }
+}
+
+/// 一条智能建议（GET /api/v1/dashboard/suggestions）。
+struct QiansiSuggestion: Codable, Hashable, Sendable, Identifiable {
+    var type: String
+    var personId: String?
+    var personName: String?
+    var message: String
+
+    var id: String { "\(type)|\(personId ?? "")|\(message)" }
+
+    enum CodingKeys: String, CodingKey {
+        case type, message
+        case personId = "person_id"
+        case personName = "person_name"
+    }
+
+    var symbol: String {
+        switch type {
+        case "纪念日临近": "gift"
+        case "借款未还": "creditcard"
+        case "久未联系": "person.crop.circle.badge.clock"
+        default: "lightbulb"
+        }
+    }
 }
 
 struct QiansiAgendaItem: Identifiable, Hashable, Sendable {

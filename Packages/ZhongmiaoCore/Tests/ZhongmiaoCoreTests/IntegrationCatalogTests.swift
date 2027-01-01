@@ -46,6 +46,60 @@ struct IntegrationCatalogTests {
         #expect(fengyue.basePath == "/api")
     }
 
+    @Test("新接入的四个 Web 服务信息钉住")
+    func newlyAddedWebServices() throws {
+        let feixi = try #require(ServiceCatalog.service(id: "feixi"))
+        #expect(feixi.defaultPort == 8080)
+        #expect(feixi.container == "feixi")
+        #expect(feixi.kind == .pwa)
+
+        let guanfu = try #require(ServiceCatalog.service(id: "guanfu"))
+        #expect(guanfu.defaultPort == 8788)
+        #expect(guanfu.container == "guanfu")
+        #expect(guanfu.kind == .web)
+
+        let siwu = try #require(ServiceCatalog.service(id: "siwu"))
+        #expect(siwu.defaultPort == 8788)
+        #expect(siwu.container == "siwu")
+        #expect(siwu.kind == .web)
+
+        let zhichang = try #require(ServiceCatalog.service(id: "zhichang"))
+        #expect(zhichang.defaultPort == 8787)
+        #expect(zhichang.container == "zhichang")
+        #expect(zhichang.kind == .pwa)
+
+        let feixiDef = try #require(IntegrationCatalog.definition(for: "feixi"))
+        #expect(feixiDef.priority == .p1)
+        #expect(feixiDef.authKind == .bearerToken)
+        #expect(feixiDef.credentialOptional)
+        #expect(feixiDef.basePath == "/api/v3")
+        #expect(feixiDef.writes.contains { $0.title == "暂停/恢复监控" })
+        #expect(!feixiDef.capabilities.isEmpty)
+
+        let guanfuDef = try #require(IntegrationCatalog.definition(for: "guanfu"))
+        #expect(guanfuDef.priority == .p1)
+        #expect(guanfuDef.authKind == .none)
+        #expect(guanfuDef.basePath == "/api/v1")
+        #expect(guanfuDef.writes.contains { $0.title == "手动触发同步" })
+        #expect(!guanfuDef.capabilities.isEmpty)
+
+        let siwuDef = try #require(IntegrationCatalog.definition(for: "siwu"))
+        #expect(siwuDef.priority == .p1)
+        #expect(siwuDef.authKind == .passcode)
+        #expect(siwuDef.credentialOptional)
+        #expect(siwuDef.basePath == "/api")
+        #expect(siwuDef.writes.contains { $0.title == "手动运行源" })
+        #expect(!siwuDef.capabilities.isEmpty)
+
+        let zhichangDef = try #require(IntegrationCatalog.definition(for: "zhichang"))
+        #expect(zhichangDef.priority == .p2)
+        #expect(zhichangDef.authKind == .bearerToken)
+        #expect(zhichangDef.credentialOptional)
+        #expect(zhichangDef.basePath == "/api")
+        #expect(zhichangDef.writes.isEmpty)
+        #expect(!zhichangDef.capabilities.isEmpty)
+    }
+
     @Test("保留网页版的应用不声明原生能力")
     func webOnlyHasNoCapabilities() {
         for definition in IntegrationCatalog.all where definition.priority == .web {

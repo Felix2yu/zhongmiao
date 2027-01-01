@@ -9,8 +9,8 @@ struct ServiceCatalogTests {
     @Test("注册表自身合法且 id 唯一")
     func catalogIsValid() {
         #expect(ServiceCatalog.validate().isEmpty)
-        #expect(ServiceCatalog.all.count == 15)
-        #expect(Set(ServiceCatalog.all.map(\.id)).count == 15)
+        #expect(ServiceCatalog.all.count == 19)
+        #expect(Set(ServiceCatalog.all.map(\.id)).count == 19)
     }
 
     @Test("分组覆盖全部分类且不丢服务")

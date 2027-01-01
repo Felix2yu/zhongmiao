@@ -12,8 +12,8 @@
 
 | 能力 | 实现方式 |
 | :-- | :-- |
-| 15 个应用的统一入口 | 服务网格 + 分类 + 搜索，每张卡片显示离线能力与未读数；能力标签可在设置里一键隐藏 |
-| 原生接入 12 个应用 | 走各应用已有 HTTP API，原生界面直接看数据、记账、完成任务，不依赖网页加载 |
+| 19 个应用的统一入口 | 服务网格 + 分类 + 搜索，每张卡片显示离线能力与未读数；能力标签可在设置里一键隐藏 |
+| 原生接入 16 个应用 | 走各应用已有 HTTP API，原生界面直接看数据、记账、完成任务，不依赖网页加载 |
 | 内嵌承载，功能可用 | WKWebView 持久化数据存储，保留各应用的 Cookie / localStorage / Service Worker 缓存 |
 | 离线可用 | 沿用各应用自己的 `sw.js` 缓存；断网时给原生错误页与重试，恢复网络自动 `reloadFromOrigin` |
 | 站内/站外分流 | 同站（含子域）留在应用内，外链交给系统浏览器，OAuth 域名白名单放行 |
@@ -23,12 +23,12 @@
 | 传言主题浏览 | 读服务器 `/api/v1/hub/topics`，点一下就订阅多个主题，不必进传言网页版 |
 | 已读状态同步 | 收服务端 `message_clear` 广播（别处读过这边也变已读），本地标已读再经 `/read` 推回服务端 |
 | 断线补发 | 每条通知带游标与去重键；离线排队，重连/回前台/授权后原地补投 |
-| 服务诊断 | 并发探测 15 个服务的可达性，给出需登录/证书/解析失败等具体原因；入口在「设置 → 诊断」 |
+| 服务诊断 | 并发探测 19 个服务的可达性，给出需登录/证书/解析失败等具体原因；入口在「设置 → 诊断」 |
 | 下载与分享 | 非 HTML 响应自动走下载，落到「下载」目录；工具栏系统分享 |
 
 原生接入的能力矩阵、数据流与降级规则见 [docs/INTEGRATIONS.md](./docs/INTEGRATIONS.md)：
-3 个 P0（货殖记账、牵丝提醒、青野养护）读写皆有，6 个 P1 看板加少量可逆操作，
-3 个 P2 只读，whoami、图切与风月按设计保留网页版。
+3 个 P0（货殖记账、牵丝提醒、青野养护）读写皆有，9 个 P1 看板加少量可逆操作，
+4 个 P2 只读，whoami、图切、风月按设计保留网页版。
 
 ## 快速开始
 
@@ -42,7 +42,7 @@ open Zhongmiao.xcodeproj
 命令行验证：
 
 ```bash
-# 1) 核心逻辑单测（208 个用例，不需要模拟器）
+# 1) 核心逻辑单测（211 个用例，不需要模拟器）
 cd Packages/ZhongmiaoCore && swift test
 
 # 2) 双端编译
@@ -89,16 +89,16 @@ project.yml                      XcodeGen 工程定义（iOS + macOS 双 target 
 Packages/ZhongmiaoCore/          纯 Foundation 核心包：注册表、账本、去重、协议解析、退避、接入纯逻辑
   Sources/ZhongmiaoCore/
     Integration/                 接入矩阵、分流规则、信封、提醒预算、时间解析、记账草稿
-  Tests/ZhongmiaoCoreTests/      208 个用例
+  Tests/ZhongmiaoCoreTests/      211 个用例
 deploy/
   catalog.json                   注册表导出（由 zm-catalog 生成）
   nginx/gen_nginx.py             从注册表生成 Nginx 反代配置
-  nginx/zhongmiao.conf           生成产物（15 个 server 块 + 可选中继）
+  nginx/zhongmiao.conf           生成产物（19 个 server 块 + 可选中继）
   README.md                      Docker + Nginx + HTTPS 部署流程与常见坑
 Sources/
   Shared/App/                    入口、RootView、AppModel、设计系统、设置模型
   Shared/Features/               服务网格、承载页、收件箱、诊断、设置、服务配置
-  Shared/Features/Native/        12 个原生接入页、路由壳、失效横幅
+  Shared/Features/Native/        16 个原生接入页、路由壳、失效横幅
   Shared/Features/Settings/      密钥输入框（中继共享密钥）
   Shared/Integrations/           钥匙串、HTTP、缓存、接入中心、提醒调度、各应用 Client
   Shared/Notifications/          账本落盘、引擎、调度器、代理、HTTP 客户端

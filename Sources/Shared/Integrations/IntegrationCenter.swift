@@ -285,10 +285,15 @@ final class IntegrationCenter {
     @discardableResult
     func reauthenticateIfPossible(serviceID: String, baseURL: URL) async -> Bool {
         guard let definition = IntegrationCatalog.definition(for: serviceID),
-              definition.authKind == .login || definition.authKind == .sessionCookie else { return false }
+              definition.authKind == .login
+                  || definition.authKind == .sessionCookie
+                  || definition.authKind == .passcode else { return false }
         guard let credential = secrets.credential(for: serviceID),
-              !(credential.username ?? "").trimmingCharacters(in: .whitespaces).isEmpty,
               !(credential.password ?? "").isEmpty else { return false }
+        if definition.authKind != .passcode,
+           (credential.username ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+            return false
+        }
         await validateIfConfigured(serviceID: serviceID, baseURL: baseURL)
         return state(for: serviceID).isUsable
     }
@@ -346,7 +351,7 @@ final class IntegrationCenter {
                definition.credentialOptional,
                credential.isEmpty {
                 states[serviceID] = .unconfigured
-                lastErrors[serviceID] = "需要访问令牌"
+                lastErrors[serviceID] = definition.authKind == .passcode ? "需要访问口令" : "需要访问令牌"
                 return
             }
             if apiError.needsReauthorization {

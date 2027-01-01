@@ -78,6 +78,8 @@ struct QiansiScreen: View {
                 } else {
                     agendaSection
                 }
+
+                insightSections
             }
             .onChange(of: focusID) { _, newValue in
                 guard let newValue else { return }
@@ -89,7 +91,7 @@ struct QiansiScreen: View {
         .navigationTitle(service.name)
         .integrationOfflineBanner(model.network.isOnline)
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
         #endif
         .searchable(text: $store.searchText, prompt: "搜索联系人")
         .toolbar {
@@ -273,8 +275,9 @@ struct QiansiScreen: View {
         guard item.kind == .reminder else { return nil }
         let raw = item.rawID
         guard !raw.hasPrefix("anniv:"),
-              !raw.hasPrefix("promise:"),
-              !raw.hasPrefix("contact:") else { return nil }
+            !raw.hasPrefix("promise:"),
+            !raw.hasPrefix("contact:")
+        else { return nil }
         return {
             reminderDeleteTarget = QiansiReminderDeleteTarget(id: raw, title: item.title)
         }
@@ -352,12 +355,14 @@ struct QiansiScreen: View {
                                 guard let reminderID = item.reminderID else { return }
                                 Task { await store.complete(reminderID: reminderID) }
                             },
-                            onEdit: item.kind == .reminder ? nil : {
-                                editTarget = QiansiEditTarget(
-                                    kind: item.kind == .anniversary ? .anniversary : .event,
-                                    rawID: item.rawID
-                                )
-                            },
+                            onEdit: item.kind == .reminder
+                                ? nil
+                                : {
+                                    editTarget = QiansiEditTarget(
+                                        kind: item.kind == .anniversary ? .anniversary : .event,
+                                        rawID: item.rawID
+                                    )
+                                },
                             onArchive: archiveAction(for: item),
                             onDelete: reminderDeleteAction(for: item)
                         )
@@ -411,6 +416,172 @@ struct QiansiScreen: View {
         if calendar.isDateInToday(date) { return "今天 · \(date.formatted(.dateTime.month().day()))" }
         if calendar.isDateInTomorrow(date) { return "明天 · \(date.formatted(.dateTime.month().day()))" }
         return date.formatted(.dateTime.month().day().weekday(.abbreviated))
+    }
+
+    // MARK: - 洞察区（建议 / 月度 / 分布 / 动态）
+
+    @ViewBuilder
+    private var insightSections: some View {
+        if let suggestions = store.snapshot?.suggestions, !suggestions.isEmpty {
+            Section {
+                ForEach(suggestions.prefix(4)) { suggestion in
+                    suggestionRow(suggestion)
+                }
+            } header: {
+                Text("智能建议")
+            } footer: {
+                Text("按纪念日、久未联系与未结借款生成；处理动作仍在对应条目里。")
+            }
+        }
+
+        if let monthly = store.snapshot?.monthly, !monthly.isEmpty {
+            Section {
+                monthlyChart(Array(monthly.prefix(12)))
+                    .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+            } header: {
+                Text("月度活跃 · 近 12 个月")
+            } footer: {
+                Text("柱高为当月约会、备忘与金钱往来的合计次数。")
+            }
+        }
+
+        if let grades = store.snapshot?.grades, !grades.isEmpty {
+            Section {
+                ForEach(grades) { item in
+                    gradeRow(item)
+                }
+            } header: {
+                Text("关系分布")
+            } footer: {
+                Text("按亲密等级统计未归档联系人。")
+            }
+        }
+
+        if let timeline = store.snapshot?.timeline, !timeline.isEmpty {
+            Section {
+                ForEach(timeline.prefix(8)) { item in
+                    timelineRow(item)
+                }
+            } header: {
+                Text("最近动态")
+            } footer: {
+                Text("全部联系人汇总的时间线，按发生时间倒序。")
+            }
+        }
+    }
+
+    private func suggestionRow(_ suggestion: QiansiSuggestion) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: suggestion.symbol)
+                .zmFont(.subheadline)
+                .foregroundStyle(.tint)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(suggestion.type)
+                        .zmFont(.caption)
+                        .foregroundStyle(.secondary)
+                    if let name = suggestion.personName, !name.isEmpty {
+                        Text(name)
+                            .zmFont(.caption, weight: .medium)
+                    }
+                }
+                Text(suggestion.message)
+                    .zmFont(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 1)
+    }
+
+    @ViewBuilder
+    private func monthlyChart(_ rows: [QiansiMonthStat]) -> some View {
+        let ordered = rows.reversed()
+        Chart(ordered, id: \.month) { item in
+            BarMark(
+                x: .value("月份", item.title),
+                y: .value("次数", item.total)
+            )
+            .foregroundStyle(Color.accentColor)
+        }
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 6))
+        }
+        .frame(height: 130)
+    }
+
+    private func gradeRow(_ item: QiansiGradeDist) -> some View {
+        HStack {
+            CapsuleTag(text: relationshipTitle(item.grade), tint: .purple)
+            Spacer(minLength: 8)
+            ProgressView(
+                value: Double(item.count), total: Double(max(store.snapshot?.grades?.map(\.count).max() ?? 1, 1))
+            )
+            .frame(width: 90)
+            Text("\(item.count) 人")
+                .zmFont(.caption, weight: .medium, monospacedDigit: true)
+                .foregroundStyle(.secondary)
+                .frame(width: 52, alignment: .trailing)
+        }
+        .padding(.vertical, 1)
+    }
+
+    private func relationshipTitle(_ grade: Int) -> String {
+        switch grade {
+        case 5: "至交"
+        case 4: "好友"
+        case 3: "常联系"
+        case 2: "认识"
+        case 1: "点头之交"
+        default: "弱联系"
+        }
+    }
+
+    private func timelineRow(_ item: QiansiTimelineItem) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(dayText(item.date))
+                .zmFont(.caption, monospacedDigit: true)
+                .foregroundStyle(.secondary)
+                .frame(width: 92, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .zmFont(.subheadline)
+                    .lineLimit(2)
+                HStack(spacing: 6) {
+                    if let type = item.type, !type.isEmpty {
+                        Text(itemTypeName(type))
+                            .zmFont(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    if let name = item.personName, !name.isEmpty {
+                        Text(name)
+                            .zmFont(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    if let gap = item.gapDays, gap > 0 {
+                        Text("间隔 \(gap) 天")
+                            .zmFont(.caption2, monospacedDigit: true)
+                            .foregroundStyle(.tertiary)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.vertical, 1)
+    }
+
+    private func dayText(_ raw: String) -> String {
+        if let date = IntegrationDate.parse(raw) { return IntegrationDate.display(date) }
+        return raw
+    }
+
+    private func itemTypeName(_ type: String) -> String {
+        switch type {
+        case "event": "约会"
+        case "memo": "备忘"
+        case "transaction": "往来"
+        default: type
+        }
     }
 }
 
@@ -621,7 +792,7 @@ private struct QiansiPersonRow: View {
         [
             person.nickname,
             person.location,
-            person.phone
+            person.phone,
         ]
         .compactMap { $0 }
         .filter { !$0.isEmpty }
@@ -715,7 +886,7 @@ private struct QiansiAnniversarySheet: View {
             }
             .navigationTitle("新建纪念日")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -803,11 +974,12 @@ private struct QiansiEditAnniversarySheet: View {
         _personID = State(initialValue: original.personId)
         _isLunar = State(initialValue: original.isLunar ?? false)
         _repeatYearly = State(initialValue: original.repeatYearly ?? true)
-        _remindDays = State(initialValue: Set(
-            (original.remindDays ?? "")
-                .split(separator: ",")
-                .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        ))
+        _remindDays = State(
+            initialValue: Set(
+                (original.remindDays ?? "")
+                    .split(separator: ",")
+                    .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            ))
     }
 
     var body: some View {
@@ -865,7 +1037,7 @@ private struct QiansiEditAnniversarySheet: View {
             }
             .navigationTitle("编辑纪念日")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -965,7 +1137,7 @@ private struct QiansiEventSheet: View {
             }
             .navigationTitle("新建约会")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1081,7 +1253,7 @@ private struct QiansiEventEditSheet: View {
             }
             .navigationTitle("编辑约会")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1177,7 +1349,7 @@ private struct QiansiPersonEditorSheet: View {
                 Section("联系方式") {
                     TextField("电话", text: $phone)
                         #if os(iOS)
-                        .keyboardType(.phonePad)
+                            .keyboardType(.phonePad)
                         #endif
                     TextField("微信", text: $wechat)
                         .zmPlainTextInput()
@@ -1214,7 +1386,7 @@ private struct QiansiPersonEditorSheet: View {
             }
             .navigationTitle("编辑联系人")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1327,7 +1499,7 @@ private struct QiansiPersonDetailSheet: View {
             }
             .navigationTitle(person.name)
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1491,11 +1663,13 @@ private struct QiansiPersonDetailSheet: View {
                             Text(item.title)
                                 .zmFont(.subheadline)
                                 .lineLimit(2)
-                            Text([String(item.date.prefix(10)), item.typeTitle]
-                                .filter { !$0.isEmpty }
-                                .joined(separator: " · "))
-                                .zmFont(.caption2)
-                                .foregroundStyle(.secondary)
+                            Text(
+                                [String(item.date.prefix(10)), item.typeTitle]
+                                    .filter { !$0.isEmpty }
+                                    .joined(separator: " · ")
+                            )
+                            .zmFont(.caption2)
+                            .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 6)
                         if let gap = item.gapDays, gap > 0 {
@@ -1613,7 +1787,7 @@ private struct QiansiGlobalSearchSheet: View {
             }
             .navigationTitle("全局搜索")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .searchable(text: $query, prompt: "搜索联系人、约会、备忘、往来")
             .toolbar {
@@ -1692,7 +1866,7 @@ private struct QiansiReminderSheet: View {
             }
             .navigationTitle("新建提醒")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

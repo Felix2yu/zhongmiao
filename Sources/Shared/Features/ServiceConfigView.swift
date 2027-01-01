@@ -667,6 +667,12 @@ struct ServiceConfigView: View {
             parts.append("这里的访问令牌同时是「演出提醒」拉取幕间数据用的那一份，输入一次即可，不必再单独填写。")
         case "chuanyan":
             parts.append("中枢接口需要有效的应用令牌（至少 subscribe 权限，且令牌主题范围覆盖目标主题）；「标记已读」同样要求 subscribe 权限，否则已读状态只留在本机。")
+        case "siwu":
+            parts.append("服务端配置了 SIWU_PASSWORD 时填写该访问口令；未配置时留空，直接测试连接即可。")
+        case "feixi":
+            parts.append("访问令牌对应服务端的 FEIXI_TOKEN；未启用鉴权或只读公开状态时可留空，直接测试连接即可。")
+        case "zhichang":
+            parts.append("访问令牌对应服务端的 ZHICHANG_TOKEN；未启用登录保护时可留空，直接测试连接即可。")
         default:
             break
         }
