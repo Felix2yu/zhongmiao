@@ -5,6 +5,7 @@ import ZhongmiaoCore
 struct YuexiScreen: View {
 
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let service: ServiceDefinition
     let baseURL: URL
@@ -65,6 +66,44 @@ struct YuexiScreen: View {
     }
 
     var body: some View {
+        IntegrationSplitLayout(
+            sidebar: {
+                if isExpanded {
+                    sidebarContent
+                } else {
+                    sidebarContent
+                        .sheet(item: $selectedRecord) { record in
+                            YuexiRecordEditorSheet(record: record) { start, end, note in
+                                await updateRecord(record, start: start, end: end, note: note)
+                            } onDelete: {
+                                await deleteRecord(record)
+                            }
+                        }
+                }
+            },
+            detail: {
+                if let record = selectedRecord {
+                    YuexiRecordEditorSheet(
+                        record: record,
+                        showsDismiss: false
+                    ) { start, end, note in
+                        await updateRecord(record, start: start, end: end, note: note)
+                    } onDelete: {
+                        await deleteRecord(record)
+                    }
+                    .id(record.id)
+                } else {
+                    IntegrationSplitPlaceholder(title: service.name)
+                }
+            }
+        )
+    }
+
+    private var isExpanded: Bool {
+        IntegrationSplitRule.isExpanded(horizontalSizeClass)
+    }
+
+    private var sidebarContent: some View {
         List {
             Section {
                 countdownCard
@@ -336,13 +375,6 @@ struct YuexiScreen: View {
         .sheet(isPresented: $showPersonSheet) {
             YuexiPersonSheet { name, cycle, period in
                 await createPerson(name: name, cycleLength: cycle, periodLength: period)
-            }
-        }
-        .sheet(item: $selectedRecord) { record in
-            YuexiRecordEditorSheet(record: record) { start, end, note in
-                await updateRecord(record, start: start, end: end, note: note)
-            } onDelete: {
-                await deleteRecord(record)
             }
         }
     }
@@ -1079,6 +1111,11 @@ private struct YuexiRecordEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let record: YuexiRecord
+
+    /// 窄屏 sheet 呈现（需要关闭按钮）；双栏右栏传 false——右栏里 dismiss
+    /// 会把整个服务页从外层栈 pop 掉，且保存/删除成功后直接回占位。
+    var showsDismiss = true
+
     let onSave: (Date, Date?, String) async -> String?
     let onDelete: () async -> String?
 
@@ -1092,10 +1129,12 @@ private struct YuexiRecordEditorSheet: View {
 
     init(
         record: YuexiRecord,
+        showsDismiss: Bool = true,
         onSave: @escaping (Date, Date?, String) async -> String?,
         onDelete: @escaping () async -> String?
     ) {
         self.record = record
+        self.showsDismiss = showsDismiss
         self.onSave = onSave
         self.onDelete = onDelete
         let startDate = Self.parse(record.startDate) ?? .now
@@ -1131,8 +1170,10 @@ private struct YuexiRecordEditorSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                if showsDismiss {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .destructiveAction) {
                     Button(role: .destructive) {
@@ -1171,7 +1212,7 @@ private struct YuexiRecordEditorSheet: View {
         if let message {
             error = message
         } else {
-            dismiss()
+            if showsDismiss { dismiss() }
         }
     }
 
@@ -1183,7 +1224,7 @@ private struct YuexiRecordEditorSheet: View {
         if let message = await onDelete() {
             error = message
         } else {
-            dismiss()
+            if showsDismiss { dismiss() }
         }
     }
 

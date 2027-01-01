@@ -6,6 +6,7 @@ import ZhongmiaoCore
 struct MujianScreen: View {
 
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let service: ServiceDefinition
     let baseURL: URL
@@ -73,6 +74,33 @@ struct MujianScreen: View {
     }
 
     var body: some View {
+        IntegrationSplitLayout(
+            sidebar: {
+                if isExpanded {
+                    sidebarContent
+                } else {
+                    sidebarContent
+                        .sheet(item: $selected, onDismiss: { selectedIsSummary = false }) { record in
+                            detailSheet(record)
+                        }
+                }
+            },
+            detail: {
+                if let record = selected {
+                    detailSheet(record, showsDismiss: false)
+                        .id(record.id)
+                } else {
+                    IntegrationSplitPlaceholder(title: service.name)
+                }
+            }
+        )
+    }
+
+    private var isExpanded: Bool {
+        IntegrationSplitRule.isExpanded(horizontalSizeClass)
+    }
+
+    private var sidebarContent: some View {
         List {
             if mode != .stats {
                 Section {
@@ -277,9 +305,6 @@ struct MujianScreen: View {
         }
         .sheet(isPresented: $showCredential) {
             CredentialSheet(definition: definition, service: service)
-        }
-        .sheet(item: $selected, onDismiss: { selectedIsSummary = false }) { record in
-            detailSheet(record)
         }
         .sheet(isPresented: $showComposer) {
             composer
@@ -565,7 +590,7 @@ struct MujianScreen: View {
 
     // MARK: - 详情与录入
 
-    private func detailSheet(_ record: MujianRecord) -> some View {
+    private func detailSheet(_ record: MujianRecord, showsDismiss: Bool = true) -> some View {
         NavigationStack {
             List {
                 if selectedIsSummary || !model.network.isOnline {
@@ -716,8 +741,10 @@ struct MujianScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { selected = nil }
+                if showsDismiss {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { selected = nil }
+                    }
                 }
             }
         }

@@ -4,6 +4,7 @@ import ZhongmiaoCore
 struct BiliHistoryScreen: View {
 
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let service: ServiceDefinition
     let baseURL: URL
@@ -51,6 +52,47 @@ struct BiliHistoryScreen: View {
     }
 
     var body: some View {
+        IntegrationSplitLayout(
+            sidebar: {
+                if isExpanded {
+                    sidebarContent
+                } else {
+                    sidebarContent
+                        .sheet(item: $selectedRecord) { record in
+                            BiliVideoDetailSheet(record: record, baseURL: baseURL) {
+                                selectedRecord = nil
+                                filteredRecords.removeAll { $0.id == record.id }
+                                searchResults.removeAll { $0.id == record.id }
+                                if model.network.isOnline { Task { await store.refresh() } }
+                            }
+                        }
+                }
+            },
+            detail: {
+                if let record = selectedRecord {
+                    BiliVideoDetailSheet(
+                        record: record,
+                        baseURL: baseURL,
+                        showsDismiss: false
+                    ) {
+                        selectedRecord = nil
+                        filteredRecords.removeAll { $0.id == record.id }
+                        searchResults.removeAll { $0.id == record.id }
+                        if model.network.isOnline { Task { await store.refresh() } }
+                    }
+                    .id(record.id)
+                } else {
+                    IntegrationSplitPlaceholder(title: service.name)
+                }
+            }
+        )
+    }
+
+    private var isExpanded: Bool {
+        IntegrationSplitRule.isExpanded(horizontalSizeClass)
+    }
+
+    private var sidebarContent: some View {
         List {
             Section {
                 metrics
@@ -226,14 +268,6 @@ struct BiliHistoryScreen: View {
                 filteredRecords = store.snapshot?.records ?? []
             }
         }
-        .sheet(item: $selectedRecord) { record in
-            BiliVideoDetailSheet(record: record, baseURL: baseURL) {
-                selectedRecord = nil
-                filteredRecords.removeAll { $0.id == record.id }
-                searchResults.removeAll { $0.id == record.id }
-                if model.network.isOnline { Task { await store.refresh() } }
-            }
-        }
     }
 
     private var metrics: some View {
@@ -393,6 +427,11 @@ private struct BiliVideoDetailSheet: View {
 
     let record: BiliHistoryRecord
     let baseURL: URL
+
+    /// 窄屏 sheet 呈现（需要关闭按钮）；双栏右栏传 false——右栏里 dismiss
+    /// 会把整个服务页从外层栈 pop 掉，且删除后直接回占位。
+    var showsDismiss = true
+
     let onDeleted: () -> Void
 
     @State private var info: BiliVideoInfo?
@@ -508,8 +547,10 @@ private struct BiliVideoDetailSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                if showsDismiss {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { dismiss() }
+                    }
                 }
             }
             .task { await load() }
@@ -595,7 +636,7 @@ private struct BiliVideoDetailSheet: View {
                 payload: ["bvid": bvid]
             ))
             onDeleted()
-            dismiss()
+            if showsDismiss { dismiss() }
             return
         }
         isDeleting = true
@@ -603,7 +644,7 @@ private struct BiliVideoDetailSheet: View {
         do {
             try await BiliHistoryClient(baseURL: baseURL).deleteHistory(bvids: [bvid])
             onDeleted()
-            dismiss()
+            if showsDismiss { dismiss() }
         } catch {
             self.error = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
         }

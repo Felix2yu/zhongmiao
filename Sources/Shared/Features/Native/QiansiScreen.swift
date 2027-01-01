@@ -7,6 +7,7 @@ struct QiansiScreen: View {
     @Environment(AppModel.self) private var model
     /// 点通知进来时要直达的那条（纪念日 / 约会 / 提醒）。
     @Environment(\.nativeTarget) private var nativeTarget
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let service: ServiceDefinition
     let baseURL: URL
@@ -46,9 +47,35 @@ struct QiansiScreen: View {
     }
 
     var body: some View {
-        @Bindable var store = store
+        IntegrationSplitLayout(
+            sidebar: {
+                if isExpanded {
+                    sidebarContent
+                } else {
+                    sidebarContent
+                        .sheet(item: $detailPerson) { person in
+                            QiansiPersonDetailSheet(store: store, person: person)
+                        }
+                }
+            },
+            detail: {
+                if let person = detailPerson {
+                    QiansiPersonDetailSheet(store: store, person: person, showsDismiss: false)
+                        .id(person.id)
+                } else {
+                    IntegrationSplitPlaceholder(title: service.name)
+                }
+            }
+        )
+    }
 
-        ScrollViewReader { proxy in
+    private var isExpanded: Bool {
+        IntegrationSplitRule.isExpanded(horizontalSizeClass)
+    }
+
+    private var sidebarContent: some View {
+        @Bindable var store = store
+        return ScrollViewReader { proxy in
             List {
                 Section {
                     metrics
@@ -182,9 +209,6 @@ struct QiansiScreen: View {
         }
         .sheet(item: $personEditor) { person in
             QiansiPersonEditorSheet(store: store, original: person)
-        }
-        .sheet(item: $detailPerson) { person in
-            QiansiPersonDetailSheet(store: store, person: person)
         }
         .sheet(isPresented: $showGlobalSearch) {
             QiansiGlobalSearchSheet(store: store)
@@ -1453,6 +1477,10 @@ private struct QiansiPersonDetailSheet: View {
     let store: QiansiModel
     let person: QiansiPerson
 
+    /// 窄屏 sheet 呈现（需要关闭按钮）；双栏右栏传 false——右栏里 dismiss
+    /// 会把整个服务页从外层栈 pop 掉，且不需要手动关闭。
+    var showsDismiss = true
+
     var body: some View {
         NavigationStack {
             List {
@@ -1502,8 +1530,10 @@ private struct QiansiPersonDetailSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { dismiss() }
+                if showsDismiss {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("完成") { dismiss() }
+                    }
                 }
             }
             .task {

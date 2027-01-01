@@ -7,6 +7,7 @@ import ZhongmiaoCore
 struct ZhichangScreen: View {
 
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let service: ServiceDefinition
     let baseURL: URL
@@ -77,6 +78,63 @@ struct ZhichangScreen: View {
     }
 
     var body: some View {
+        IntegrationSplitLayout(
+            sidebar: {
+                if isExpanded {
+                    sidebarContent
+                } else {
+                    sidebarContent
+                        .sheet(item: $selectedNight) { night in
+                            ZhichangNightDetail(
+                                service: service,
+                                baseURL: baseURL,
+                                night: night,
+                                metrics: store.snapshot?.metrics ?? [],
+                                token: store.center.credential(for: "zhichang")?.token
+                            )
+                        }
+                        .sheet(item: $selectedWorkout) { workout in
+                            ZhichangWorkoutDetail(
+                                service: service,
+                                baseURL: baseURL,
+                                workout: workout,
+                                token: store.center.credential(for: "zhichang")?.token
+                            )
+                        }
+                }
+            },
+            detail: {
+                if let night = selectedNight {
+                    ZhichangNightDetail(
+                        service: service,
+                        baseURL: baseURL,
+                        night: night,
+                        showsDismiss: false,
+                        metrics: store.snapshot?.metrics ?? [],
+                        token: store.center.credential(for: "zhichang")?.token
+                    )
+                    .id(night.localDate)
+                } else if let workout = selectedWorkout {
+                    ZhichangWorkoutDetail(
+                        service: service,
+                        baseURL: baseURL,
+                        workout: workout,
+                        showsDismiss: false,
+                        token: store.center.credential(for: "zhichang")?.token
+                    )
+                    .id(workout.id)
+                } else {
+                    IntegrationSplitPlaceholder(title: service.name)
+                }
+            }
+        )
+    }
+
+    private var isExpanded: Bool {
+        IntegrationSplitRule.isExpanded(horizontalSizeClass)
+    }
+
+    private var sidebarContent: some View {
         List {
             overviewSection
 
@@ -954,6 +1012,11 @@ private struct ZhichangNightDetail: View {
     let service: ServiceDefinition
     let baseURL: URL
     let night: ZhichangSleepRow
+
+    /// 窄屏 sheet 呈现（需要关闭按钮）；双栏右栏传 false——右栏里 dismiss
+    /// 会把整个服务页从外层栈 pop 掉，且不需要手动关闭。
+    var showsDismiss = true
+
     let metrics: [ZhichangMetric]
     let token: String?
 
@@ -994,8 +1057,10 @@ private struct ZhichangNightDetail: View {
                 .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                if showsDismiss {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { dismiss() }
+                    }
                 }
             }
             .task { await load() }
@@ -1131,6 +1196,11 @@ private struct ZhichangWorkoutDetail: View {
     let service: ServiceDefinition
     let baseURL: URL
     let workout: ZhichangWorkoutRow
+
+    /// 窄屏 sheet 呈现（需要关闭按钮）；双栏右栏传 false——右栏里 dismiss
+    /// 会把整个服务页从外层栈 pop 掉，且不需要手动关闭。
+    var showsDismiss = true
+
     let token: String?
 
     @State private var series: ZhichangWorkoutSeries?
@@ -1204,8 +1274,10 @@ private struct ZhichangWorkoutDetail: View {
                 .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                if showsDismiss {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { dismiss() }
+                    }
                 }
             }
             .task { await load() }

@@ -4,6 +4,7 @@ import ZhongmiaoCore
 struct QbhiveScreen: View {
 
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let service: ServiceDefinition
     let baseURL: URL
@@ -27,6 +28,48 @@ struct QbhiveScreen: View {
     }
 
     var body: some View {
+        IntegrationSplitLayout(
+            sidebar: {
+                if isExpanded {
+                    sidebarContent
+                } else {
+                    sidebarContent
+                        .sheet(item: $detailTorrent) { torrent in
+                            QbhiveTorrentDetailView(
+                                torrent: torrent,
+                                baseURL: baseURL,
+                                center: store.center
+                            ) {
+                                detailTorrent = nil
+                                Task { await store.refresh() }
+                            }
+                        }
+                }
+            },
+            detail: {
+                if let torrent = detailTorrent {
+                    QbhiveTorrentDetailView(
+                        torrent: torrent,
+                        baseURL: baseURL,
+                        center: store.center,
+                        showsDismiss: false
+                    ) {
+                        detailTorrent = nil
+                        Task { await store.refresh() }
+                    }
+                    .id(torrent.hash)
+                } else {
+                    IntegrationSplitPlaceholder(title: service.name)
+                }
+            }
+        )
+    }
+
+    private var isExpanded: Bool {
+        IntegrationSplitRule.isExpanded(horizontalSizeClass)
+    }
+
+    private var sidebarContent: some View {
         List {
             Section {
                 speedCard
@@ -208,16 +251,6 @@ struct QbhiveScreen: View {
                     stopped: stopped,
                     isOffline: !model.network.isOnline
                 )
-            }
-        }
-        .sheet(item: $detailTorrent) { torrent in
-            QbhiveTorrentDetailView(
-                torrent: torrent,
-                baseURL: baseURL,
-                center: store.center
-            ) {
-                detailTorrent = nil
-                Task { await store.refresh() }
             }
         }
     }
@@ -492,6 +525,11 @@ private struct QbhiveTorrentDetailView: View {
     let torrent: QbhiveTorrent
     let baseURL: URL
     let center: IntegrationCenter
+
+    /// 窄屏 sheet 呈现（需要关闭按钮）；双栏右栏传 false——右栏里 dismiss
+    /// 会把整个服务页从外层栈 pop 掉，且不需要手动关闭。
+    var showsDismiss = true
+
     let onDeleted: () -> Void
 
     @State private var limitText = ""
@@ -550,8 +588,8 @@ private struct QbhiveTorrentDetailView: View {
                 }
 
                 Section("分类与标签") {
-                    LabeledContent("分类", value: (torrent.category?.isEmpty == false) ? torrent.category! : "未设置")
-                    LabeledContent("标签", value: (torrent.tags?.isEmpty == false) ? torrent.tags! : "未设置")
+                    LabeledContent("分类", value: torrent.category.flatMap { $0.isEmpty ? nil : $0 } ?? "未设置")
+                    LabeledContent("标签", value: torrent.tags.flatMap { $0.isEmpty ? nil : $0 } ?? "未设置")
                 }
 
                 Section {
@@ -644,8 +682,10 @@ private struct QbhiveTorrentDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                if showsDismiss {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { dismiss() }
+                    }
                 }
             }
             .task {
@@ -673,7 +713,7 @@ private struct QbhiveTorrentDetailView: View {
         do {
             try await client.deleteTorrent(hash: torrent.hash, deleteFiles: deleteFiles)
             onDeleted()
-            dismiss()
+            if showsDismiss { dismiss() }
         } catch {
             deleteError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
         }

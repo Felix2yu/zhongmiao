@@ -5,6 +5,7 @@ import ZhongmiaoCore
 struct HuozhiScreen: View {
 
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let service: ServiceDefinition
     let baseURL: URL
@@ -49,6 +50,37 @@ struct HuozhiScreen: View {
     }
 
     var body: some View {
+        IntegrationSplitLayout(
+            sidebar: {
+                if isExpanded {
+                    sidebarContent
+                } else {
+                    sidebarContent
+                        .sheet(item: $editingTransaction) { transaction in
+                            HuozhiTransactionEditorSheet(store: store, transaction: transaction)
+                        }
+                }
+            },
+            detail: {
+                if let transaction = editingTransaction {
+                    HuozhiTransactionEditorSheet(
+                        store: store,
+                        transaction: transaction,
+                        showsDismiss: false
+                    )
+                    .id(transaction.id)
+                } else {
+                    IntegrationSplitPlaceholder(title: service.name)
+                }
+            }
+        )
+    }
+
+    private var isExpanded: Bool {
+        IntegrationSplitRule.isExpanded(horizontalSizeClass)
+    }
+
+    private var sidebarContent: some View {
         List {
             Section {
                 assetCard
@@ -327,9 +359,6 @@ struct HuozhiScreen: View {
                 initialKind: request.kind,
                 presetCreditAccountID: request.creditAccountID
             )
-        }
-        .sheet(item: $editingTransaction) { transaction in
-            HuozhiTransactionEditorSheet(store: store, transaction: transaction)
         }
         .sheet(isPresented: $showTransactionFilter) {
             HuozhiTransactionFilterSheet(
@@ -1127,6 +1156,10 @@ private struct HuozhiTransactionEditorSheet: View {
     let store: HuozhiModel
     let original: HuozhiTransaction
 
+    /// 窄屏 sheet 呈现（需要关闭按钮）；双栏右栏传 false——右栏里 dismiss
+    /// 会把整个服务页从外层栈 pop 掉，且保存成功后直接回占位。
+    var showsDismiss = true
+
     @State private var amountText: String
     @State private var entryDate: Date
     @State private var categoryID: Int
@@ -1136,9 +1169,10 @@ private struct HuozhiTransactionEditorSheet: View {
     @State private var isSaving = false
     @State private var message: String?
 
-    init(store: HuozhiModel, transaction: HuozhiTransaction) {
+    init(store: HuozhiModel, transaction: HuozhiTransaction, showsDismiss: Bool = true) {
         self.store = store
         self.original = transaction
+        self.showsDismiss = showsDismiss
         _amountText = State(initialValue: String(format: "%.2f", transaction.amount))
         _entryDate = State(initialValue: HuozhiDate.date(from: transaction.txDate) ?? Date())
         _categoryID = State(initialValue: transaction.categoryId ?? 0)
@@ -1246,9 +1280,11 @@ private struct HuozhiTransactionEditorSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        .disabled(isSaving)
+                if showsDismiss {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }
+                            .disabled(isSaving)
+                    }
                 }
             }
             .interactiveDismissDisabled(isSaving)
@@ -1293,7 +1329,10 @@ private struct HuozhiTransactionEditorSheet: View {
             }
         }
 
-        guard patch.hasChanges else { dismiss(); return }
+        guard patch.hasChanges else {
+            if showsDismiss { dismiss() }
+            return
+        }
 
         isSaving = true
         message = nil
@@ -1302,7 +1341,7 @@ private struct HuozhiTransactionEditorSheet: View {
             isSaving = false
         } else {
             model.toast = "流水已更新"
-            dismiss()
+            if showsDismiss { dismiss() }
         }
     }
 }
