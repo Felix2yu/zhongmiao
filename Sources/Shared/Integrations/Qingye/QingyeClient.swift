@@ -238,6 +238,40 @@ struct QingyeClient: Sendable {
         return "测试通知已发送"
     }
 
+    // MARK: - 天气与养护策略
+
+    /// 当前天气与策略状态。未配置 QWEATHER_KEY 时 `available` 为 false。
+    func weatherCurrent() async throws -> QingyeWeatherResponse {
+        try await get("/weather/current")
+    }
+
+    /// 天气触发的策略调整日志，按时间倒序。
+    func weatherLogs(limit: Int = 20) async throws -> [QingyeWeatherLog] {
+        let data = try await http.data("/weather/logs", query: [
+            URLQueryItem(name: "limit", value: String(limit))
+        ])
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        if payload == Data("null".utf8) { return [] }
+        do {
+            return try QingyeDate.decoder.decode([QingyeWeatherLog].self, from: payload)
+        } catch {
+            throw IntegrationAPIError.decoding("青野天气日志：\(error.localizedDescription)")
+        }
+    }
+
+    /// 手动触发一次天气策略调整。未配置 key 或未启用策略时返回服务端错误文案。
+    @discardableResult
+    func weatherRefresh() async throws -> QingyeWeatherNow? {
+        let data = try await http.data("/weather/refresh", method: "POST", body: Data("{}".utf8))
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        if payload == Data("null".utf8) { return nil }
+        do {
+            return try QingyeDate.decoder.decode(QingyeWeatherNow.self, from: payload)
+        } catch {
+            throw IntegrationAPIError.decoding("青野天气刷新：\(error.localizedDescription)")
+        }
+    }
+
     private func get<T: Decodable>(
         _ path: String,
         query: [URLQueryItem] = []

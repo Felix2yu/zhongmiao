@@ -131,8 +131,16 @@ struct ShenshiClient: Sendable {
         try await http.send("/tasks/\(taskID)/done", method: "POST", body: body)
     }
 
-    func checkHabit(id: Int64) async throws {
-        try await http.send("/habits/\(id)/check", method: "POST", body: Data("{}".utf8))
+    /// 打卡。`count` 为 nil 表示「加一次」（服务端 SQL 自增）；显式传值是设值语义，
+    /// 离线补发必须用显式值，保证重试幂等。
+    func checkHabit(id: Int64, count: Int? = nil) async throws {
+        let body: Data
+        if let count {
+            body = try JSONEncoder().encode(["count": count])
+        } else {
+            body = Data("{}".utf8)
+        }
+        try await http.send("/habits/\(id)/check", method: "POST", body: body)
     }
 
     /// 新建任务。`clientId` 让服务端对重复提交（超时重试）去重。

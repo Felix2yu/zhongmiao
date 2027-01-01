@@ -664,6 +664,25 @@ final class IntegrationCenter {
                 clientID: draft.payload["client_id"] ?? draft.id.uuidString
             )
 
+        case .shenshiTaskDone:
+            // 完成是状态翻转，重复补发结果一致，天然幂等。
+            guard let id = Int64(draft.payload["id"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            let token = credential(for: "shenshi")?.bearer ?? ""
+            _ = try await ShenshiClient(baseURL: baseURL, token: token).setDone(
+                taskID: id,
+                completed: draft.payload["completed"] != "0"
+            )
+
+        case .shenshiHabitCheck:
+            // 打卡补发带显式 count=1（设值语义）；「加一次」是 SQL 自增，重试会多打。
+            guard let id = Int64(draft.payload["id"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            let token = credential(for: "shenshi")?.bearer ?? ""
+            try await ShenshiClient(baseURL: baseURL, token: token).checkHabit(id: id, count: 1)
+
         case .mujianRecordUpdate:
             guard let recordID = draft.payload["id"], !recordID.isEmpty else {
                 throw IntegrationAPIError.notConfigured

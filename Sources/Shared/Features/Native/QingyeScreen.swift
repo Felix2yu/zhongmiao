@@ -130,8 +130,13 @@ struct QingyeScreen: View {
                         } label: {
                             Label("提醒与摘要", systemImage: "bell.badge")
                         }
+                        NavigationLink {
+                            QingyeWeatherView(baseURL: baseURL)
+                        } label: {
+                            Label("天气与养护建议", systemImage: "cloud.sun")
+                        }
                     } footer: {
-                        Text("任务全量、养护日志筛选、房间增删改、养护照片与提醒摘要设置已可在原生完成；植物库导入、天气仍在网页版。")
+                        Text("任务全量、养护日志筛选、房间增删改、养护照片、提醒摘要设置与天气养护建议已可在原生完成；植物库导入仍在网页版。")
                     }
                 }
             }
@@ -1696,6 +1701,237 @@ private struct PlatformImage: View {
 
     var body: some View {
         image.resizable().scaledToFit()
+    }
+}
+
+// MARK: - 天气与养护建议
+
+/// 天气智能养护：当前天气、策略参数与调整日志。服务端未配置 QWEATHER_KEY 时给出说明。
+private struct QingyeWeatherView: View {
+
+    let baseURL: URL
+
+    @State private var response: QingyeWeatherResponse?
+    @State private var logs: [QingyeWeatherLog] = []
+    @State private var isLoading = false
+    @State private var loadError: String?
+    @State private var isRefreshing = false
+    @State private var actionMessage: String?
+
+    var body: some View {
+        List {
+            if isLoading && response == nil {
+                Section {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在读取天气…").foregroundStyle(.secondary)
+                    }
+                }
+            } else if let loadError, response == nil {
+                Section {
+                    LoadFailureView(title: "天气读取失败", detail: loadError, retry: { Task { await load() } })
+                }
+            } else if let response {
+                if response.available != true {
+                    Section {
+                        EmptyStateView(
+                            symbol: "cloud.slash",
+                            title: "天气策略未启用",
+                            message: "服务端未配置 QWEATHER_KEY，天气模块不可用。配置后在网页版设置城市与阈值，这里会展示当前天气与调整记录。"
+                        )
+                    }
+                } else {
+                    currentSection(response)
+                    policySection(response.config)
+                    actionMessageSection
+                    logSection
+                }
+            }
+        }
+        .navigationTitle("天气与养护建议")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .refreshable { await load() }
+        .task { await load() }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await refreshNow() }
+                } label: {
+                    if isRefreshing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                    }
+                }
+                .disabled(isRefreshing || response?.available != true)
+                .accessibilityLabel("立即按当前天气调整")
+            }
+        }
+    }
+
+    private func currentSection(_ response: QingyeWeatherResponse) -> some View {
+        Section {
+            HStack(spacing: 14) {
+                Image(systemName: weatherSymbol(response.current?.condition))
+                    .zmFont(size: 34, weight: .light)
+                    .foregroundStyle(.tint)
+                    .frame(width: 44)
+                VStack(alignment: .leading, spacing: 4) {
+                    if let temp = response.current?.temp {
+                        Text(String(format: "%.1f °C", temp))
+                            .zmFont(.title2, weight: .semibold, monospacedDigit: true)
+                    }
+                    HStack(spacing: 6) {
+                        Text(response.current?.condition ?? "—")
+                        if let city = response.config?.city, !city.isEmpty {
+                            Text("·")
+                            Text(city)
+                        }
+                    }
+                    .zmFont(.subheadline)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 4)
+            if let obs = response.current?.obsTime {
+                LabeledContent("观测时间", value: RelativeTime.short(obs))
+            }
+        } header: {
+            Text("当前天气")
+        }
+    }
+
+    private func policySection(_ config: QingyeWeatherConfig?) -> some View {
+        Section {
+            LabeledContent("策略状态", value: (config?.enabled ?? false) ? "已启用" : "未启用")
+            if let cold = config?.coldTemp {
+                LabeledContent("低温阈值", value: String(format: "%.0f °C", cold))
+            }
+            if let hot = config?.hotTemp {
+                LabeledContent("高温阈值", value: String(format: "%.0f °C", hot))
+            }
+            if let water = config?.waterAdj {
+                LabeledContent("浇水频率调整", value: String(format: "×%.1f", 1 + Double(water) / 100))
+            }
+            if let fert = config?.fertAdj {
+                LabeledContent("施肥频率调整", value: String(format: "×%.1f", 1 + Double(fert) / 100))
+            }
+            if let rain = config?.rainDelayH {
+                LabeledContent("雨天推迟浇水", value: "\(rain) 小时")
+            }
+            if let poll = config?.pollMinutes {
+                LabeledContent("轮询间隔", value: "\(poll) 分钟")
+            }
+        } header: {
+            Text("养护策略")
+        } footer: {
+            Text("温度越界或降雨时，服务端会自动调整浇水施肥频率并推迟室外植物浇水。")
+        }
+    }
+
+    @ViewBuilder
+    private var actionMessageSection: some View {
+        if let actionMessage {
+            Section {
+                Text(actionMessage)
+                    .zmFont(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var logSection: some View {
+        Section {
+            if logs.isEmpty {
+                Text("还没有天气触发的调整记录。")
+                    .zmFont(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(logs) { log in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: log.kindSymbol)
+                            .zmFont(.subheadline)
+                            .foregroundStyle(.tint)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                CapsuleTag(text: log.kindTitle, systemImage: nil, tint: .accentColor)
+                                if let temp = log.temp {
+                                    Text(String(format: "%.1f °C", temp))
+                                        .zmFont(.caption, monospacedDigit: true)
+                                        .foregroundStyle(.secondary)
+                                }
+                                if let condition = log.condition, !condition.isEmpty {
+                                    Text(condition)
+                                        .zmFont(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            if let detail = log.detail, !detail.isEmpty {
+                                Text(detail)
+                                    .zmFont(.subheadline)
+                                    .foregroundStyle(.primary)
+                            }
+                        }
+                        Spacer()
+                        if let at = log.at {
+                            Text(RelativeTime.short(at))
+                                .zmFont(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        } header: {
+            Text("调整记录")
+        }
+    }
+
+    private func weatherSymbol(_ condition: String?) -> String {
+        guard let condition, !condition.isEmpty else { return "cloud" }
+        if condition.contains("雷") { return "cloud.bolt.rain" }
+        if condition.contains("雪") { return "cloud.snow" }
+        if condition.contains("雨") { return condition.contains("小") ? "cloud.drizzle" : "cloud.heavyrain" }
+        if condition.contains("雾") || condition.contains("霾") { return "cloud.fog" }
+        if condition.contains("阴") { return "cloud" }
+        if condition.contains("多云") { return "cloud.sun" }
+        if condition.contains("晴") { return "sun.max" }
+        return "cloud.sun"
+    }
+
+    private func load() async {
+        guard !isLoading else { return }
+        isLoading = true
+        loadError = nil
+        defer { isLoading = false }
+        do {
+            let client = QingyeClient(baseURL: baseURL)
+            async let currentTask = client.weatherCurrent()
+            async let logsTask = client.weatherLogs(limit: 20)
+            let value = try await currentTask
+            let records = (try? await logsTask) ?? []
+            response = value
+            logs = records
+        } catch {
+            loadError = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func refreshNow() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        do {
+            _ = try await QingyeClient(baseURL: baseURL).weatherRefresh()
+            await load()
+            actionMessage = "已按当前天气执行一次调整"
+        } catch {
+            actionMessage = (error as? IntegrationAPIError)?.userMessage ?? error.localizedDescription
+        }
     }
 }
 

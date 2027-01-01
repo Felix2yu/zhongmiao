@@ -148,6 +148,76 @@ struct QingyeDiaryPage: Codable, Sendable {
     var pageSize: Int?
 }
 
+// MARK: - 天气与养护策略
+
+/// 当前天气。后端 `WeatherNow` 没有 json tag，序列化后字段名首字母大写。
+struct QingyeWeatherNow: Codable, Hashable, Sendable {
+    var temp: Double?
+    var condition: String?
+    var icon: String?
+    var obsTime: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case temp = "Temp"
+        case condition = "Condition"
+        case icon = "Icon"
+        case obsTime = "ObsTime"
+    }
+}
+
+/// 天气智能养护策略配置（存于服务端 UserSetting.Prefs）。
+struct QingyeWeatherConfig: Codable, Hashable, Sendable {
+    var city: String?
+    var lat: Double?
+    var lon: Double?
+    var coldTemp: Double?
+    var hotTemp: Double?
+    var waterAdj: Int?
+    var fertAdj: Int?
+    var rainDelayH: Int?
+    var enabled: Bool?
+    var pollMinutes: Int?
+}
+
+/// 一条天气触发的策略调整记录。
+struct QingyeWeatherLog: Codable, Hashable, Sendable, Identifiable {
+    var id: Int
+    var at: Date?
+    var temp: Double?
+    var condition: String?
+    /// cold / hot / rain / refresh。
+    var kind: String?
+    var taskId: Int?
+    var plantId: Int?
+    var detail: String?
+
+    var kindTitle: String {
+        switch kind {
+        case "cold": return "低温"
+        case "hot": return "高温"
+        case "rain": return "降雨"
+        case "refresh": return "轮询"
+        default: return "调整"
+        }
+    }
+
+    var kindSymbol: String {
+        switch kind {
+        case "cold": return "thermometer.snowflake"
+        case "hot": return "thermometer.sun"
+        case "rain": return "cloud.rain"
+        default: return "arrow.triangle.2.circlepath"
+        }
+    }
+}
+
+/// `GET /weather/current` 的响应。
+struct QingyeWeatherResponse: Codable, Hashable, Sendable {
+    var config: QingyeWeatherConfig?
+    var current: QingyeWeatherNow?
+    var available: Bool?
+}
+
 enum QingyeDate {
 
     static let decoder: JSONDecoder = {

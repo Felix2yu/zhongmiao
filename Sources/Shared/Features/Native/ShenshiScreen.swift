@@ -380,7 +380,7 @@ struct ShenshiScreen: View {
                 }
 
                 Button {
-                    Task { await store.complete(task, completed: !task.isDone) }
+                    Task { await store.complete(task, completed: !task.isDone, isOffline: !model.network.isOnline) }
                 } label: {
                     if store.busyTaskIDs.contains(task.id) {
                         ProgressView().controlSize(.mini)
@@ -515,7 +515,7 @@ struct ShenshiScreen: View {
         let stat = store.habitStat(for: habit.id)
         return HStack(spacing: 10) {
             Button {
-                Task { await store.check(habit) }
+                Task { await store.check(habit, isOffline: !model.network.isOnline) }
             } label: {
                 if store.busyHabitIDs.contains(habit.id) {
                     ProgressView().controlSize(.mini)

@@ -5,6 +5,8 @@ public enum OfflineDraftKind: String, Codable, Sendable, CaseIterable {
     case huozhiTransaction
     case diarumDiary
     case shenshiTask
+    case shenshiTaskDone
+    case shenshiHabitCheck
     case mujianRecordUpdate
     case qingyeCareLog
     case chaxinAddRepo
@@ -17,6 +19,8 @@ public enum OfflineDraftKind: String, Codable, Sendable, CaseIterable {
         case .huozhiTransaction: "记账"
         case .diarumDiary: "日记"
         case .shenshiTask: "任务"
+        case .shenshiTaskDone: "完成任务"
+        case .shenshiHabitCheck: "打卡"
         case .mujianRecordUpdate: "演出"
         case .qingyeCareLog: "养护"
         case .chaxinAddRepo: "仓库"

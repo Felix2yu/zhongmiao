@@ -1082,12 +1082,25 @@ extension AppModel {
             writtenToday = cached.payload.today?.exists == true
         }
 
+        var cycles: [WidgetSnapshot.CycleItem] = []
+        if let cached = await integrations.cache.load(YuexiSnapshot.self, serviceID: "yuexi") {
+            cycles = cached.payload.status?.upcoming.prefix(2).map { item in
+                WidgetSnapshot.CycleItem(
+                    id: item.name ?? "yuexi",
+                    name: item.name ?? "月汐",
+                    daysLeft: item.daysLeft,
+                    nextDate: QiansiLocalDate.parse(item.nextPeriod)
+                )
+            } ?? []
+        }
+
         return WidgetSnapshot(
             tasks: tasks,
             plants: plants,
             downloads: downloads,
             diaryStreak: streak,
-            diaryWrittenToday: writtenToday
+            diaryWrittenToday: writtenToday,
+            cycles: cycles
         )
     }
 

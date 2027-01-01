@@ -52,12 +52,30 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
         }
     }
 
+    /// 月汐：下一次经期的倒计时。
+    public struct CycleItem: Codable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var name: String
+        public var daysLeft: Int
+        /// 预测的下次经期日期，解析失败时为空。
+        public var nextDate: Date?
+
+        public init(id: String, name: String, daysLeft: Int, nextDate: Date?) {
+            self.id = id
+            self.name = name
+            self.daysLeft = daysLeft
+            self.nextDate = nextDate
+        }
+    }
+
     public var generatedAt: Date
     public var tasks: [TaskItem]
     public var plants: [PlantItem]
     public var downloads: DownloadInfo?
     public var diaryStreak: Int
     public var diaryWrittenToday: Bool
+    /// 月汐倒计时。旧快照文件里没有这个键，解码时按空处理。
+    public var cycles: [CycleItem]
 
     public init(
         generatedAt: Date = Date(),
@@ -65,7 +83,8 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
         plants: [PlantItem] = [],
         downloads: DownloadInfo? = nil,
         diaryStreak: Int = 0,
-        diaryWrittenToday: Bool = false
+        diaryWrittenToday: Bool = false,
+        cycles: [CycleItem] = []
     ) {
         self.generatedAt = generatedAt
         self.tasks = tasks
@@ -73,6 +92,25 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
         self.downloads = downloads
         self.diaryStreak = diaryStreak
         self.diaryWrittenToday = diaryWrittenToday
+        self.cycles = cycles
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case generatedAt, tasks, plants, downloads
+        case diaryStreak = "diaryStreak"
+        case diaryWrittenToday = "diaryWrittenToday"
+        case cycles
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        generatedAt = try container.decodeIfPresent(Date.self, forKey: .generatedAt) ?? Date()
+        tasks = try container.decodeIfPresent([TaskItem].self, forKey: .tasks) ?? []
+        plants = try container.decodeIfPresent([PlantItem].self, forKey: .plants) ?? []
+        downloads = try container.decodeIfPresent(DownloadInfo.self, forKey: .downloads)
+        diaryStreak = try container.decodeIfPresent(Int.self, forKey: .diaryStreak) ?? 0
+        diaryWrittenToday = try container.decodeIfPresent(Bool.self, forKey: .diaryWrittenToday) ?? false
+        cycles = try container.decodeIfPresent([CycleItem].self, forKey: .cycles) ?? []
     }
 
     /// 无数据时的占位，供小组件预览与首次启动使用。
@@ -110,7 +148,10 @@ public enum WidgetSnapshotStore {
 
     public static func load() -> WidgetSnapshot? {
         guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return nil }
-        return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
+        // save 侧用 iso8601 写日期，读取必须用同一策略，否则 generatedAt 解不开整份失败。
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(WidgetSnapshot.self, from: data)
     }
 
     public static func save(_ snapshot: WidgetSnapshot) {

@@ -26,6 +26,14 @@ struct ShenshiTask: Codable, Hashable, Sendable, Identifiable {
     }
 
     var isDone: Bool { status == "done" }
+
+    /// 离线完成时的乐观副本：翻转 status 并补/清 completedAt。
+    func withDone(_ completed: Bool) -> ShenshiTask {
+        var copy = self
+        copy.status = completed ? "done" : "open"
+        copy.completedAt = completed ? ShenshiDate.dayString(from: Date()) : nil
+        return copy
+    }
 }
 
 struct ShenshiTasksResponse: Codable, Sendable {

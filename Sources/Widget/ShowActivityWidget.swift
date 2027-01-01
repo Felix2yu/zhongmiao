@@ -10,6 +10,7 @@ struct ZhongmiaoWidgetBundle: WidgetBundle {
         TodayTasksWidget()
         PlantCareWidget()
         DownloadsWidget()
+        CycleCountdownWidget()
     }
 }
 
@@ -320,6 +321,71 @@ struct DownloadsWidget: Widget {
         .configurationDisplayName("下载进度")
         .description("蜂巢的活动任务数与当前上下行速度。")
         .supportedFamilies([.systemSmall])
+    }
+}
+
+/// 月汐：下一次经期倒计时。
+struct CycleCountdownWidget: Widget {
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "CycleCountdownWidget", provider: WidgetSnapshotProvider()) { entry in
+            CycleCountdownView(snapshot: entry.snapshot)
+                .containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("经期倒计时")
+        .description("月汐预测的下一次经期与剩余天数，点开直达原生页。")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+private struct CycleCountdownView: View {
+
+    let snapshot: WidgetSnapshot
+
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            WidgetHeader(
+                title: "经期",
+                symbol: "heart.circle",
+                badge: nil
+            )
+
+            if snapshot.cycles.isEmpty {
+                Text("还没有周期预测")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            } else {
+                ForEach(Array(snapshot.cycles.prefix(family == .systemSmall ? 1 : 2))) { cycle in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(cycle.name)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("\(cycle.daysLeft)")
+                                .font(family == .systemSmall ? .system(size: 30, weight: .semibold) : .title2)
+                                .monospacedDigit()
+                                .foregroundStyle(cycle.daysLeft <= 3 ? .pink : .primary)
+                            Text(cycle.daysLeft <= 0 ? "预测日已到" : "天后")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 2)
+                            if let date = cycle.nextDate {
+                                Text(date, format: .dateTime.month().day())
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .widgetURL(URL(string: "zhongmiao://service/yuexi"))
     }
 }
 

@@ -119,8 +119,13 @@ final class ShenshiModel {
         }
     }
 
-    func complete(_ task: ShenshiTask, completed: Bool) async {
+    func complete(_ task: ShenshiTask, completed: Bool, isOffline: Bool = false) async {
         guard !busyTaskIDs.contains(task.id) else { return }
+        if isOffline {
+            enqueueOffline(.shenshiTaskDone, id: task.id, title: task.title, completed: completed)
+            applyOptimisticTaskDone(task.id, completed: completed)
+            return
+        }
         busyTaskIDs.insert(task.id)
         do {
             try await client.setDone(taskID: task.id, completed: completed)
@@ -132,8 +137,12 @@ final class ShenshiModel {
         busyTaskIDs.remove(task.id)
     }
 
-    func check(_ habit: ShenshiHabit) async {
+    func check(_ habit: ShenshiHabit, isOffline: Bool = false) async {
         guard !busyHabitIDs.contains(habit.id) else { return }
+        if isOffline {
+            enqueueOffline(.shenshiHabitCheck, id: habit.id, title: habit.name, completed: nil)
+            return
+        }
         busyHabitIDs.insert(habit.id)
         do {
             try await client.checkHabit(id: habit.id)
@@ -144,6 +153,35 @@ final class ShenshiModel {
         }
         busyHabitIDs.remove(habit.id)
     }
+
+    /// 离线写入落队并展示提示。补发由 IntegrationCenter.flushOfflineDrafts 统一处理。
+    private func enqueueOffline(
+        _ kind: OfflineDraftKind,
+        id: Int64,
+        title: String,
+        completed: Bool?
+    ) {
+        var payload = ["id": String(id), "title": title]
+        if let completed { payload["completed"] = completed ? "1" : "0" }
+        center.enqueueDraft(OfflineDraft(
+            serviceID: "shenshi",
+            kind: kind,
+            title: title,
+            payload: payload
+        ))
+    }
+
+    /// 离线完成时翻转内存快照里的状态，让界面即时反映；联网刷新后以服务端为准。
+    private func applyOptimisticTaskDone(_ id: Int64, completed: Bool) {
+        guard var value = snapshot else { return }
+        func flip(_ tasks: [ShenshiTask]) -> [ShenshiTask] {
+            tasks.map { $0.id == id ? $0.withDone(completed) : $0 }
+        }
+        value.today = flip(value.today)
+        value.overdue = flip(value.overdue)
+        snapshot = value
+    }
+
 
     /// 新建或编辑任务。返回错误文案；nil 表示已保存并刷新。
     func saveTask(
