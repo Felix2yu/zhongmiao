@@ -199,11 +199,119 @@ struct MujianVenue: Codable, Hashable, Sendable, Identifiable {
     var city: String?
     var lat: Double?
     var lng: Double?
+    var aliases: [String]?
     var recordCount: Int?
+    var dupGroup: Int?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, city, lat, lng
+        case id, name, city, lat, lng, aliases
         case recordCount = "record_count"
+        case dupGroup = "dup_group"
+    }
+
+    var coordinateLabel: String? {
+        guard let lat, let lng, lat != 0, lng != 0 else { return nil }
+        return String(format: "%.4f, %.4f", lat, lng)
+    }
+}
+
+/// 地图页轻量点位（`/api/map/points`）。
+struct MujianMapPoint: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var city: String?
+    var address: String?
+    var coordinate: MujianCoordinate?
+    var coverFile: String?
+    var coverThumb: String?
+    var dateText: String?
+    var rating: Int?
+    var activeStatus: Int?
+    var categoryName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, city, address, coordinate, coverFile, coverThumb, dateText, rating
+        case activeStatus = "active_status"
+        case categoryName
+    }
+
+    var coordinateKey: String? {
+        guard let coordinate, coordinate.latitude != 0, coordinate.longitude != 0 else { return nil }
+        return String(format: "%.4f,%.4f", coordinate.latitude, coordinate.longitude)
+    }
+
+    var coordinateLabel: String? {
+        guard let coordinate, coordinate.latitude != 0, coordinate.longitude != 0 else { return nil }
+        return String(format: "%.4f, %.4f", coordinate.latitude, coordinate.longitude)
+    }
+}
+
+struct MujianCoordinate: Codable, Hashable, Sendable {
+    var latitude: Double
+    var longitude: Double
+}
+
+enum MujianMergeKind: String, CaseIterable, Identifiable {
+    case artist, drama, venue
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .artist: "演员"
+        case .drama: "剧目"
+        case .venue: "场馆"
+        }
+    }
+
+    var path: String { rawValue + "s" }
+}
+
+/// 合并影响面预览（`dry_run=true` 的返回）。
+struct MujianMergeSide: Codable, Hashable, Sendable {
+    var id: String?
+    var name: String?
+    var aliases: [String]?
+    var recordCount: Int?
+    var zheziCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, aliases
+        case recordCount = "record_count"
+        case zheziCount = "zhezi_count"
+    }
+}
+
+struct MujianMergePreview: Codable, Hashable, Sendable {
+    var kind: String?
+    var source: MujianMergeSide?
+    var target: MujianMergeSide?
+    var sources: [MujianMergeSide]?
+    var recordsRepoint: Int?
+    var recordsDedupe: Int?
+    var zhezisMoved: Int?
+    var zhezisDeduped: Int?
+    var aliasesAdded: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case kind, source, target, sources
+        case recordsRepoint = "records_repoint"
+        case recordsDedupe = "records_dedupe"
+        case zhezisMoved = "zhezis_moved"
+        case zhezisDeduped = "zhezis_deduped"
+        case aliasesAdded = "aliases_added"
+    }
+
+    var summaryLines: [String] {
+        var lines: [String] = []
+        if let count = recordsRepoint, count > 0 { lines.append("改写 \(count) 条演出记录") }
+        if let count = recordsDedupe, count > 0 { lines.append("去重 \(count) 条演出记录") }
+        if let count = zhezisMoved, count > 0 { lines.append("迁移 \(count) 个折子") }
+        if let count = zhezisDeduped, count > 0 { lines.append("去重 \(count) 个折子") }
+        if let aliases = aliasesAdded, !aliases.isEmpty {
+            lines.append("并入别名：\(aliases.joined(separator: "、"))")
+        }
+        return lines.isEmpty ? ["无记录需要改写"] : lines
     }
 }
 

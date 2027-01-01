@@ -112,3 +112,61 @@ struct BiliHistorySnapshot: Codable, Sendable {
     var records: [BiliHistoryRecord]
     var monthly: BiliMonthlyStats?
 }
+
+// MARK: - 年度观看分析与热力图下钻
+
+struct BiliHeatmapData: Codable, Sendable {
+    var year: Int
+    var data: [String: Int]
+    var total: Int
+}
+
+struct BiliViewingStats: Codable, Sendable {
+    var totalWatchTime: Int
+    var totalVideos: Int
+    var avgWatchTimePerDay: Double
+    var peakDay: String
+    var peakDayCount: Int
+    var timeDistribution: [String: Int]
+    var weekdayDistribution: [String: Int]
+
+    enum CodingKeys: String, CodingKey {
+        case totalWatchTime = "total_watch_time"
+        case totalVideos = "total_videos"
+        case avgWatchTimePerDay = "avg_watch_time_per_day"
+        case peakDay = "peak_day"
+        case peakDayCount = "peak_day_count"
+        case timeDistribution = "time_distribution"
+        case weekdayDistribution = "weekday_distribution"
+    }
+}
+
+struct BiliDailyCountStats: Codable, Sendable {
+    var date: String
+    var totalCount: Int
+    var typeCounts: [String: Int]
+    var totalWatchSeconds: Int
+    var totalVideos: Int
+    var uniqueAuthors: Int
+    var avgDuration: Double
+    var avgCompletionRate: Double
+    var completedVideos: Int
+    var tagDistribution: [String: Int]
+    var authorDistribution: [String: Int]
+    var insights: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case date
+        case totalCount = "total_count"
+        case typeCounts = "type_counts"
+        case totalWatchSeconds = "total_watch_seconds"
+        case totalVideos = "total_videos"
+        case uniqueAuthors = "unique_authors"
+        case avgDuration = "avg_duration"
+        case avgCompletionRate = "avg_completion_rate"
+        case completedVideos = "completed_videos"
+        case tagDistribution = "tag_distribution"
+        case authorDistribution = "author_distribution"
+        case insights
+    }
+}

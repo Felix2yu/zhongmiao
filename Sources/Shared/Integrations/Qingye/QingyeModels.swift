@@ -265,3 +265,53 @@ enum QingyeDate {
         return formatter
     }()
 }
+
+// MARK: - CSV 导入与植物库在线导入
+
+struct QingyeImportRow: Codable, Identifiable, Sendable {
+    var line: Int
+    var status: String
+    var reason: String?
+
+    var id: Int { line }
+    var isImportable: Bool { status != "error" }
+    var statusTitle: String {
+        switch status {
+        case "ok": "可导入"
+        case "warning": "有警告"
+        default: "错误"
+        }
+    }
+}
+
+struct QingyeImportPreview: Codable, Sendable {
+    var kind: String?
+    var rows: [QingyeImportRow]
+    var valid: Int?
+    var invalid: Int?
+    var summary: String?
+}
+
+struct QingyeImportResult: Codable, Sendable {
+    var kind: String?
+    var created: Int?
+    var skipped: Int?
+    var plantIds: [Int]?
+    var taskIds: [Int]?
+    var message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case created
+        case skipped
+        case plantIds = "plantIds"
+        case taskIds = "taskIds"
+        case message
+    }
+}
+
+struct QingyeLibraryImportResult: Codable, Sendable {
+    var id: Int?
+    var name: String?
+    var message: String?
+}

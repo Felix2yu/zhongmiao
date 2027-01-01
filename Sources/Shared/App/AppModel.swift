@@ -401,6 +401,30 @@ final class AppModel {
         pendingRoute = Route(serviceID: service.serviceID, target: service.target)
     }
 
+    /// Spotlight 命中回跳。`zm:service:<id>` 打开服务页，`zm:show:<id>` 直达该场演出。
+    @MainActor
+    func handleSpotlight(identifier: String) -> Bool {
+        if identifier.hasPrefix("zm:service:") {
+            let serviceID = String(identifier.dropFirst("zm:service:".count))
+            guard let url = DeepLink.url(serviceID: serviceID) else { return false }
+            handleDeepLink(url)
+            return true
+        }
+        if identifier.hasPrefix("zm:show:") {
+            let showID = String(identifier.dropFirst("zm:show:".count))
+            Task { @MainActor in
+                let library = await ShowStore.standard().snapshot()
+                if let show = library.upcoming().first(where: { $0.id == showID }) {
+                    openShow(show)
+                } else if let url = DeepLink.url(serviceID: "mujian") {
+                    handleDeepLink(url)
+                }
+            }
+            return true
+        }
+        return false
+    }
+
     private func openShow(_ show: Show) {
         guard let service = ServiceCatalog.service(id: "mujian") else { return }
         pendingRoute = Route(serviceID: service.id, url: show.url ?? url(for: service))

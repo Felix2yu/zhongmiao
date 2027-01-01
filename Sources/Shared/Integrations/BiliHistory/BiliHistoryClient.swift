@@ -123,6 +123,36 @@ struct BiliHistoryClient: Sendable {
         _ = try unwrapStatus(data)
     }
 
+    func heatmap(year: Int? = nil) async throws -> BiliHeatmapData {
+        let data = try await http.data("/heatmap/data", query: yearQuery(year))
+        let payload = try unwrapStatus(data)
+        return try decode(payload, path: "/heatmap/data")
+    }
+
+    func viewingStats(year: Int? = nil) async throws -> BiliViewingStats {
+        let data = try await http.data("/viewing/stats", query: yearQuery(year))
+        let payload = try unwrapStatus(data)
+        return try decode(payload, path: "/viewing/stats")
+    }
+
+    /// 热力图下钻：date 为 MMDD 格式。
+    func dailyStats(month: Int, day: Int, year: Int) async throws -> BiliDailyCountStats {
+        let data = try await http.data(
+            "/daily/stats",
+            query: [
+                URLQueryItem(name: "date", value: String(format: "%02d%02d", month, day)),
+                URLQueryItem(name: "year", value: String(year))
+            ]
+        )
+        let payload = try unwrapStatus(data)
+        return try decode(payload, path: "/daily/stats")
+    }
+
+    private func yearQuery(_ year: Int?) -> [URLQueryItem] {
+        guard let year else { return [] }
+        return [URLQueryItem(name: "year", value: String(year))]
+    }
+
     private func unwrapStatus(_ data: Data) throws -> Data {
         try IntegrationEnvelope.unwrapStatus(data)
     }

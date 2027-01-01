@@ -195,4 +195,11 @@ struct YuexiClient: Sendable {
         )
     }
 
+    /// 导出全部记录或指定记录人的 JSON（后端以附件形式返回）。
+    func exportData(personID: Int64? = nil) async throws -> Data {
+        try await http.data(
+            "/export/download",
+            query: personID.map { [URLQueryItem(name: "person_id", value: String($0))] } ?? []
+        )
+    }
 }

@@ -129,6 +129,74 @@ struct QbhiveClient: Sendable {
         let action: String
     }
 
+    // MARK: - 文件管理与 RSS 规则
+
+    func rssConfig() async throws -> QbhiveRSSConfig {
+        let data = try await http.data("/config")
+        do {
+            let response = try JSONDecoder().decode(QbhiveConfigResponse.self, from: data)
+            return response.data?.rss ?? QbhiveRSSConfig()
+        } catch {
+            throw IntegrationAPIError.decoding("蜂巢 RSS 配置：\(error.localizedDescription)")
+        }
+    }
+
+    /// 只提交 rss 段，避免覆盖其他并发修改的配置。
+    func saveRSSConfig(_ config: QbhiveRSSConfig) async throws {
+        let body = try JSONEncoder().encode(["rss": config])
+        try await http.send(
+            "/config",
+            query: [URLQueryItem(name: "only", value: "rss")],
+            method: "POST",
+            body: body,
+            timeout: 30
+        )
+    }
+
+    func forceRSS() async throws {
+        try await http.send("/rss/force", method: "POST", timeout: 60)
+    }
+
+    func resetRSS(feedID: String?) async throws {
+        let body = try JSONEncoder().encode(["feedId": feedID ?? ""])
+        try await http.send("/rss/reset", method: "POST", body: body, timeout: 60)
+    }
+
+    func fileAudit(offset: Int = 0, limit: Int = 50) async throws -> QbhiveFileAuditPage {
+        let data = try await http.data(
+            "/filemgr/audit",
+            query: [
+                URLQueryItem(name: "offset", value: String(offset)),
+                URLQueryItem(name: "limit", value: String(limit))
+            ],
+            timeout: 30
+        )
+        return try decode(unwrapIfNeeded(data), path: "/filemgr/audit")
+    }
+
+    func batchRenamePreview(hash: String, template: String) async throws -> QbhiveBatchRenamePlan {
+        let body = try JSONEncoder().encode(["hash": hash, "template": template])
+        let data = try await http.data("/filemgr/batch/preview", method: "POST", body: body, timeout: 60)
+        return try decode(unwrapIfNeeded(data), path: "/filemgr/batch/preview")
+    }
+
+    @discardableResult
+    func batchRenameApply(hash: String, template: String) async throws -> Int {
+        let body = try JSONEncoder().encode(["hash": hash, "template": template])
+        let data = try await http.data("/filemgr/batch/apply", method: "POST", body: body, timeout: 60)
+        let envelope: QbhiveApplyResponse = try decode(unwrapIfNeeded(data), path: "/filemgr/batch/apply")
+        return envelope.applied ?? 0
+    }
+
+    func fileAuditRollback(id: String) async throws {
+        let body = try JSONEncoder().encode(["id": id])
+        _ = try await http.data("/filemgr/audit/rollback", method: "POST", body: body, timeout: 60)
+    }
+
+    private struct QbhiveApplyResponse: Codable {
+        var applied: Int?
+    }
+
     private func unwrapIfNeeded(_ data: Data) throws -> Data {
         guard let object = IntegrationEnvelope.object(from: data) else {
             throw IntegrationAPIError.notJSON

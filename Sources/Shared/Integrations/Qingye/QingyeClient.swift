@@ -272,6 +272,43 @@ struct QingyeClient: Sendable {
         }
     }
 
+    /// 上传 CSV 并预览解析结果（后端要求 multipart/form-data）。
+    func importPreview(kind: String, csvText: String, filename: String = "import.csv") async throws -> QingyeImportPreview {
+        let boundary = "ZhongmiaoBoundary-\(UUID().uuidString)"
+        var body = Data()
+        func appendLine(_ text: String) { body.append(Data("--\(boundary)\(text)\r\n".utf8)) }
+        appendLine("\r\nContent-Disposition: form-data; name=\"kind\"\r\n")
+        body.append(Data("\(kind)\r\n".utf8))
+        appendLine("\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: text/csv\r\n")
+        body.append(Data(csvText.utf8))
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        let data = try await http.data(
+            "/import/preview",
+            method: "POST",
+            body: body,
+            contentType: "multipart/form-data; boundary=\(boundary)",
+            timeout: 60
+        )
+        return try decode(data, path: "/import/preview")
+    }
+
+    /// 按预览行号确认导入。accepted 为空表示全部有效行。
+    func importConfirm(kind: String, csvText: String, accepted: [Int]) async throws -> QingyeImportResult {
+        let req = ImportConfirmPayload(kind: kind, content: csvText, accepted: accepted)
+        return try await post("/import/confirm", body: try JSONEncoder().encode(req))
+    }
+
+    /// 从在线植物库按 pid 导入一个植物。
+    func importLibraryPlant(pid: String) async throws -> QingyeLibraryImportResult {
+        try await post("/library/import", body: try JSONEncoder().encode(["pid": pid]))
+    }
+
+    private struct ImportConfirmPayload: Encodable {
+        let kind: String
+        let content: String
+        let accepted: [Int]
+    }
+
     private func get<T: Decodable>(
         _ path: String,
         query: [URLQueryItem] = []

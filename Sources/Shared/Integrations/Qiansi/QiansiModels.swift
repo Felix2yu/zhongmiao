@@ -399,3 +399,33 @@ struct QiansiAgendaItem: Identifiable, Hashable, Sendable {
         return String(id[id.index(after: separator)...])
     }
 }
+
+// MARK: - vCard / 合并 / 见面总览
+
+struct QiansiVCardImportResult: Codable, Sendable {
+    var total: Int?
+    var imported: Int?
+    var skipped: Int?
+}
+
+struct QiansiMeetingOverviewRow: Codable, Identifiable, Sendable {
+    var personID: String
+    var name: String
+    var grade: Int?
+    var meetingCount: Int
+    var lastMeeting: String?
+    var daysSince: Int?
+    var avgGapDays: Int?
+
+    var id: String { personID }
+
+    enum CodingKeys: String, CodingKey {
+        case personID = "person_id"
+        case name
+        case grade
+        case meetingCount = "meeting_count"
+        case lastMeeting = "last_meeting"
+        case daysSince = "days_since_last"
+        case avgGapDays = "avg_gap_days"
+    }
+}

@@ -189,6 +189,25 @@ struct MujianScreen: View {
                 }
 
                 NavigationLink {
+                    MujianPlacesView(
+                        service: service,
+                        baseURL: baseURL,
+                        token: store.center.credential(for: "mujian")?.bearer ?? ""
+                    )
+                } label: {
+                    Label("演出点位与场馆", systemImage: "mappin.and.ellipse")
+                }
+
+                NavigationLink {
+                    MujianDataToolsView(
+                        baseURL: baseURL,
+                        token: store.center.credential(for: "mujian")?.bearer ?? ""
+                    )
+                } label: {
+                    Label("主数据合并与照片重排", systemImage: "arrow.triangle.merge")
+                }
+
+                NavigationLink {
                     ServiceScreen(service: service, initialURL: baseURL)
                 } label: {
                     Label("在网页版管理（备份、导入导出）", systemImage: "safari")
@@ -590,6 +609,15 @@ struct MujianScreen: View {
 
     // MARK: - 详情与录入
 
+    private func shareText(for record: MujianRecord) -> String {
+        var lines: [String] = [record.name]
+        if let date = record.dateText, !date.isEmpty { lines.append(date) }
+        if !record.venueLabel.isEmpty { lines.append(record.venueLabel) }
+        if let rating = record.rating, rating > 0 { lines.append("评分 \(rating)") }
+        if let remark = record.remark, !remark.isEmpty { lines.append(remark) }
+        return lines.joined(separator: "\n")
+    }
+
     private func detailSheet(_ record: MujianRecord, showsDismiss: Bool = true) -> some View {
         NavigationStack {
             List {
@@ -744,6 +772,11 @@ struct MujianScreen: View {
                 if showsDismiss {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("关闭") { selected = nil }
+                    }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: shareText(for: record), subject: Text(record.name)) {
+                        Label("分享", systemImage: "square.and.arrow.up")
                     }
                 }
             }

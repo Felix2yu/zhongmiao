@@ -361,6 +361,37 @@ struct QiansiClient: Sendable {
         let ref_type = "custom"
     }
 
+    /// 导出联系人 vCard（text/vcard 原文）。
+    func exportVCard() async throws -> String {
+        let data = try await http.data("/people/export/vcard", timeout: 60)
+        guard let text = String(data: data, encoding: .utf8), !text.isEmpty else {
+            throw IntegrationAPIError.decoding("牵丝 vCard 导出内容为空")
+        }
+        return text
+    }
+
+    /// 导入 vCard 文本；返回导入与跳过数量。
+    func importVCard(_ text: String) async throws -> QiansiVCardImportResult {
+        let body = try JSONEncoder().encode(["text": text])
+        return try await post("/people/import/vcard", body: body)
+    }
+
+    /// 将 from 联系人的往来合并到 target。
+    func mergePerson(from: String, into target: String) async throws {
+        let body = try JSONEncoder().encode(["from": from])
+        _ = try await http.data("/people/\(target)/merge", method: "POST", body: body)
+    }
+
+    /// 见面总览（最久没见的排最前）。
+    func meetingOverview() async throws -> [QiansiMeetingOverviewRow] {
+        let data = try await http.data("/meetings/overview")
+        do {
+            return try JSONDecoder().decode([QiansiMeetingOverviewRow].self, from: data)
+        } catch {
+            throw IntegrationAPIError.decoding("牵丝见面总览：\(error.localizedDescription)")
+        }
+    }
+
     private func getList<T: Decodable>(
         _ path: String,
         query: [URLQueryItem] = [],

@@ -85,12 +85,17 @@ struct LiuxiaScreen: View {
 
             Section {
                 NavigationLink {
+                    LiuxiaArchiveView(baseURL: baseURL)
+                } label: {
+                    Label("历史归档与城市对比", systemImage: "clock.arrow.circlepath")
+                }
+                NavigationLink {
                     ServiceScreen(service: service, initialURL: baseURL)
                 } label: {
-                    Label("历史归档与导出", systemImage: "safari")
+                    Label("打开网页版", systemImage: "safari")
                 }
             } footer: {
-                Text("朝霞看日出前 20–30 分钟，晚霞看日落后 15–30 分钟。质量数值与分档由流霞服务端给出。")
+                Text("朝霞看日出前 20–30 分钟，晚霞看日落后 15–30 分钟；历史归档、统计、城市对比与 CSV 导出已可在原生完成。")
             }
         }
         .navigationTitle(service.name)

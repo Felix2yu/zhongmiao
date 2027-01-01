@@ -30,11 +30,6 @@ struct ChuanyanClient: Sendable {
         let action: String
     }
 
-    private struct PublishBody: Encodable {
-        let title: String
-        let message: String
-        let priority: Int?
-    }
 
     init(baseURL: URL, token: String?) {
         self.http = IntegrationHTTP(baseURL: baseURL, basePath: "/api/v1", token: token)
@@ -153,23 +148,95 @@ struct ChuanyanClient: Sendable {
     }
 
     /// 发布一条消息：`POST /api/v1/hub/topics/{topic}/messages`。
-    func publish(
-        topic: String,
-        message: String,
-        title: String?,
-        priority: Int?
-    ) async throws {
+    /// 发布一条消息：`POST /api/v1/hub/topics/{topic}/messages`。
+    func publish(_ draft: ChuanyanPublishDraft) async throws {
         let body = try JSONEncoder().encode(
             PublishBody(
-                title: title ?? "",
-                message: message,
-                priority: priority
+                kind: draft.kind,
+                title: draft.title,
+                message: draft.message,
+                priority: draft.priority,
+                tags: draft.tags.isEmpty ? nil : draft.tags,
+                click: draft.click,
+                idempotencyKey: draft.idempotencyKey
             )
         )
         _ = try await http.data(
-            "/hub/topics/\(topic)/messages",
+            "/hub/topics/\(draft.topic)/messages",
             method: "POST",
             body: body
         )
+    }
+
+    private struct PublishBody: Encodable {
+        var kind: String?
+        var title: String
+        var message: String
+        var priority: Int?
+        var tags: [String]?
+        var click: String?
+        var idempotencyKey: String?
+
+        enum CodingKeys: String, CodingKey {
+            case kind
+            case title
+            case message
+            case priority
+            case tags
+            case click
+            case idempotencyKey = "idempotency_key"
+        }
+    }
+
+    /// 列出令牌（需管理员权限）。
+    func tokens() async throws -> [ChuanyanTokenMeta] {
+        let data = try await http.data("/tokens")
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        do {
+            let response = try JSONDecoder().decode(TokenListResponse.self, from: payload)
+            return response.tokens
+        } catch {
+            throw IntegrationAPIError.decoding("传言令牌列表：\(error.localizedDescription)")
+        }
+    }
+
+    /// 新建令牌；明文 token 只在创建响应里返回一次。
+    func createToken(
+        name: String,
+        permissions: [String],
+        topicPatterns: [String]
+    ) async throws -> ChuanyanCreatedToken {
+        let body = try JSONEncoder().encode(CreateTokenBody(
+            name: name,
+            permissions: permissions,
+            topicPatterns: topicPatterns
+        ))
+        let data = try await http.data("/tokens", method: "POST", body: body)
+        let payload = try IntegrationEnvelope.unwrapCode(data)
+        do {
+            return try JSONDecoder().decode(ChuanyanCreatedToken.self, from: payload)
+        } catch {
+            throw IntegrationAPIError.decoding("传言创建令牌：\(error.localizedDescription)")
+        }
+    }
+
+    func revokeToken(id: Int64) async throws {
+        _ = try await http.data("/tokens/\(id)", method: "DELETE")
+    }
+
+    private struct TokenListResponse: Decodable {
+        var tokens: [ChuanyanTokenMeta]
+    }
+
+    private struct CreateTokenBody: Encodable {
+        var name: String
+        var permissions: [String]
+        var topicPatterns: [String]
+
+        enum CodingKeys: String, CodingKey {
+            case name
+            case permissions
+            case topicPatterns = "topic_patterns"
+        }
     }
 }

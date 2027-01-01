@@ -492,6 +492,20 @@ struct QiansiScreen: View {
                 Text("全部联系人汇总的时间线，按发生时间倒序。")
             }
         }
+
+        Section {
+            NavigationLink {
+                QiansiDataToolsView(
+                    baseURL: baseURL,
+                    token: store.center.credential(for: "qiansi")?.bearer,
+                    persons: store.snapshot?.people ?? []
+                ) {
+                    Task { await store.refresh() }
+                }
+            } label: {
+                Label("vCard、合并与见面总览", systemImage: "person.2.badge.gearshape")
+            }
+        }
     }
 
     private func suggestionRow(_ suggestion: QiansiSuggestion) -> some View {

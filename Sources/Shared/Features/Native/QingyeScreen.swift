@@ -135,8 +135,15 @@ struct QingyeScreen: View {
                         } label: {
                             Label("天气与养护建议", systemImage: "cloud.sun")
                         }
+                        NavigationLink {
+                            QingyeImportView(baseURL: baseURL) {
+                                Task { await store.refresh() }
+                            }
+                        } label: {
+                            Label("CSV 批量与植物库导入", systemImage: "square.and.arrow.down")
+                        }
                     } footer: {
-                        Text("任务全量、养护日志筛选、房间增删改、养护照片、提醒摘要设置与天气养护建议已可在原生完成；植物库导入仍在网页版。")
+                        Text("任务全量、养护日志筛选、房间增删改、养护照片、提醒摘要、天气建议与 CSV/植物库导入已可在原生完成。")
                     }
                 }
             }

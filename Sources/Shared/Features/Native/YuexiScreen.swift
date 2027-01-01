@@ -288,8 +288,17 @@ struct YuexiScreen: View {
                 } label: {
                     Label("每日记录", systemImage: "calendar.badge.clock")
                 }
+                NavigationLink {
+                    YuexiExportView(
+                        baseURL: baseURL,
+                        cookie: store.center.credential(for: "yuexi")?.cookieHeader ?? "",
+                        persons: persons
+                    )
+                } label: {
+                    Label("导出记录", systemImage: "square.and.arrow.up")
+                }
             } footer: {
-                Text("记录人、日记录入与周期统计已可在原生完成；导出与异常分析仍在网页版。")
+                Text("记录人、日记录入、周期统计与 JSON 导出已可在原生完成；异常分析仍在网页版。")
             }
 
             Section {

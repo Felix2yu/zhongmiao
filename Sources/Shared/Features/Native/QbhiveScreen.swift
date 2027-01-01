@@ -192,12 +192,24 @@ struct QbhiveScreen: View {
                 }
 
                 NavigationLink {
+                    QbhiveToolsView(
+                        baseURL: baseURL,
+                        token: store.center.credential(for: "qbhive")?.bearer ?? "",
+                        torrents: store.torrents
+                    ) {
+                        Task { await store.refresh() }
+                    }
+                } label: {
+                    Label("RSS 规则与文件管理", systemImage: "folder.badge.gearshape")
+                }
+
+                NavigationLink {
                     ServiceScreen(service: service, initialURL: baseURL)
                 } label: {
                     Label("高级设置与文件管理", systemImage: "safari")
                 }
             } footer: {
-                Text("原生支持添加下载、暂停/继续、校验、删除任务、单任务与全局限速、排序与种子详情；文件列表、RSS 编辑与文件管理仍在网页版。")
+                Text("原生支持添加下载、暂停/继续、校验、删除任务、单任务与全局限速、排序、种子详情、RSS 规则与批量重命名；qB 高级设置仍在网页版。")
             }
         }
         .navigationTitle(service.name)

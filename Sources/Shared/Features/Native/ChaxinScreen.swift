@@ -220,12 +220,20 @@ struct ChaxinScreen: View {
                 }
 
                 NavigationLink {
+                    ChaxinBackupView(baseURL: baseURL) {
+                        Task { await store.refresh() }
+                    }
+                } label: {
+                    Label("备份与恢复", systemImage: "externaldrive.backup")
+                }
+
+                NavigationLink {
                     ServiceScreen(service: service, initialURL: baseURL)
                 } label: {
                     Label("仓库管理与监控设置", systemImage: "safari")
                 }
             } footer: {
-                Text("仓库列表、通知历史、GitHub Token 与仓库监控都可在原生完成；检查间隔等其余设置仍在网页版。")
+                Text("仓库列表、通知历史、Token、备份恢复与仓库监控都可在原生完成；检查间隔等其余设置仍在网页版。")
             }
         }
         .navigationTitle(service.name)

@@ -167,6 +167,12 @@ struct MujianClient: Sendable {
         try await http.send("/records/\(recordID)/photos/\(photoID)", method: "DELETE")
     }
 
+    /// 按给定顺序重排记录照片，`ids` 为完整顺序列表。
+    func reorderPhotos(recordID: String, ids: [String]) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["ids": ids])
+        try await http.send("/records/\(recordID)/photos/reorder", method: "POST", body: body)
+    }
+
     // MARK: - 剧种与演员
 
     func dramas() async throws -> [MujianDrama] {
@@ -241,6 +247,84 @@ struct MujianClient: Sendable {
 
     func deleteVenue(id: String) async throws {
         try await http.send("/venues/\(id)", method: "DELETE")
+    }
+
+    // MARK: - 地图与主数据合并
+
+    /// 地图页的轻量点位数据（仅含带坐标的演出）。
+    func mapPoints() async throws -> [MujianMapPoint] {
+        try await decode("/map/points", label: "幕间地图点位")
+    }
+
+    /// 合并前先取影响面预览；服务端 `dry_run` 默认 true，这里显式带上。
+    func mergePreview(
+        kind: MujianMergeKind,
+        sourceID: String,
+        targetID: String
+    ) async throws -> MujianMergePreview {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "source_id": sourceID,
+            "target_id": targetID,
+            "dry_run": true
+        ])
+        struct Response: Decodable { var preview: MujianMergePreview }
+        return try await http.decoded(
+            Response.self,
+            "/\(kind.path)/merge",
+            method: "POST",
+            body: body
+        ).preview
+    }
+
+    func mergeExecute(
+        kind: MujianMergeKind,
+        sourceID: String,
+        targetID: String
+    ) async throws {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "source_id": sourceID,
+            "target_id": targetID,
+            "dry_run": false
+        ])
+        try await http.send("/\(kind.path)/merge", method: "POST", body: body)
+    }
+
+    func mergeVenuesPreview(targetID: String, sourceIDs: [String]) async throws -> MujianMergePreview {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "target_id": targetID,
+            "source_ids": sourceIDs,
+            "dry_run": true
+        ])
+        struct Response: Decodable { var preview: MujianMergePreview }
+        return try await http.decoded(
+            Response.self,
+            "/venues/merge",
+            method: "POST",
+            body: body
+        ).preview
+    }
+
+    @discardableResult
+    func mergeVenuesApply(targetID: String, sourceIDs: [String]) async throws -> Int {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "target_id": targetID,
+            "source_ids": sourceIDs,
+            "dry_run": false
+        ])
+        let data = try await http.data("/venues/merge", method: "POST", body: body)
+        struct Response: Decodable {
+            var recordsRewritten: Int?
+
+            enum CodingKeys: String, CodingKey {
+                case recordsRewritten = "records_rewritten"
+            }
+        }
+        do {
+            let response = try JSONDecoder().decode(Response.self, from: data)
+            return response.recordsRewritten ?? 0
+        } catch {
+            throw IntegrationAPIError.decoding("幕间场馆合并：\(error.localizedDescription)")
+        }
     }
 
     // MARK: - 解码

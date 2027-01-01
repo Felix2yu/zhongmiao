@@ -129,6 +129,7 @@ struct QbhiveLimiterConfig: Codable, Hashable, Sendable {
 struct QbhiveConfigResponse: Codable, Sendable {
     struct Payload: Codable, Sendable {
         var limiter: QbhiveLimiterConfig?
+        var rss: QbhiveRSSConfig?
     }
 
     var success: Bool?
@@ -139,4 +140,80 @@ struct QbhiveSnapshot: Codable, Sendable {
     var stats: QbhiveStats?
     var torrents: [QbhiveTorrent]
     var feeds: [QbhiveFeed]
+}
+
+// MARK: - 文件管理与 RSS 规则
+
+struct QbhiveRSSRule: Codable, Hashable, Sendable, Identifiable {
+    var id: String?
+    var name: String?
+    var enabled: Bool?
+    var mode: String?
+    var include: String?
+    var exclude: String?
+    var savePath: String?
+    var category: String?
+    var tags: String?
+    var uploadLimit: Int?
+    var stopped: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case enabled
+        case mode
+        case include
+        case exclude
+        case savePath
+        case category
+        case tags
+        case uploadLimit
+        case stopped
+    }
+
+    var identity: String { id ?? name ?? UUID().uuidString }
+}
+
+struct QbhiveRSSFeedConfig: Codable, Hashable, Sendable, Identifiable {
+    var id: String?
+    var name: String?
+    var url: String?
+    var enabled: Bool?
+    var rules: [QbhiveRSSRule]?
+
+    var identity: String { id ?? name ?? url ?? "feed" }
+}
+
+struct QbhiveRSSConfig: Codable, Hashable, Sendable {
+    var enabled: Bool?
+    var interval: Int?
+    var feeds: [QbhiveRSSFeedConfig]?
+}
+
+struct QbhiveFileAuditEntry: Codable, Identifiable, Sendable {
+    var id: String
+    var ts: Int64?
+    var hash: String?
+    var torrent: String?
+    var old: String?
+    var new: String?
+    var via: String?
+    var status: String?
+}
+
+struct QbhiveFileAuditPage: Codable, Sendable {
+    var entries: [QbhiveFileAuditEntry]?
+    var total: Int?
+}
+
+struct QbhiveRenameItem: Codable, Identifiable, Sendable {
+    var old: String
+    var new: String
+
+    var id: String { old }
+}
+
+struct QbhiveBatchRenamePlan: Codable, Sendable {
+    var plan: [QbhiveRenameItem]?
+    var total: Int?
 }

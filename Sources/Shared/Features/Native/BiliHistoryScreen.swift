@@ -224,12 +224,17 @@ struct BiliHistoryScreen: View {
 
             Section {
                 NavigationLink {
+                    BiliHistoryAnalysisView(baseURL: baseURL)
+                } label: {
+                    Label("观看分析与热力图", systemImage: "chart.bar.xaxis")
+                }
+                NavigationLink {
                     ServiceScreen(service: service, initialURL: baseURL)
                 } label: {
                     Label("搜索、导出与详情", systemImage: "safari")
                 }
             } footer: {
-                Text("可查看视频详情与删除记录；导出、热门与标题分析仍在网页版。")
+                Text("年度热力图可下钻到单日统计；导出与视频详情仍在网页版或详情页。")
             }
         }
         .navigationTitle(service.name)

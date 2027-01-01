@@ -119,12 +119,19 @@ struct ChuanyanScreen: View {
 
                 Section {
                     NavigationLink {
+                        ChuanyanTokensView(baseURL: baseURL, token: store.center.credential(for: "chuanyan")?.bearer) {
+                            Task { await store.refresh() }
+                        }
+                    } label: {
+                        Label("令牌管理", systemImage: "key")
+                    }
+                    NavigationLink {
                         ServiceScreen(service: service, initialURL: baseURL)
                     } label: {
                         Label("打开网页版", systemImage: "safari")
                     }
                 } footer: {
-                    Text("发布消息、浏览、搜索、标记已读与删除都可在原生完成；令牌管理仍在网页版。")
+                    Text("发布增强、浏览、搜索、标记已读、删除与令牌管理都可在原生完成。")
                 }
             }
             .onChange(of: store.expandedID) { _, newValue in
@@ -233,8 +240,8 @@ struct ChuanyanScreen: View {
             ChuanyanComposeView(
                 topics: store.topics,
                 selectedTopic: store.selectedTopic
-            ) { topic, title, message, priority in
-                await store.publish(topic: topic, title: title, message: message, priority: priority)
+            ) { draft in
+                await store.publish(draft)
             }
         }
         .inAppBrowser($browserTarget)
@@ -514,19 +521,23 @@ private struct ChuanyanComposeView: View {
     @Environment(\.dismiss) private var dismiss
 
     let topics: [String]
-    let onSubmit: (String, String, String, Int) async -> String?
+    let onSubmit: (ChuanyanPublishDraft) async -> String?
 
     @State private var topic: String
     @State private var title = ""
     @State private var message = ""
     @State private var priority = 3
+    @State private var kind = "event"
+    @State private var tagsText = ""
+    @State private var click = ""
+    @State private var idempotencyKey = ""
     @State private var isSending = false
     @State private var error: String?
 
     init(
         topics: [String],
         selectedTopic: String?,
-        onSubmit: @escaping (String, String, String, Int) async -> String?
+        onSubmit: @escaping (ChuanyanPublishDraft) async -> String?
     ) {
         self.topics = topics
         self.onSubmit = onSubmit
@@ -551,13 +562,31 @@ private struct ChuanyanComposeView: View {
                         .lineLimit(4...10)
                 }
 
-                Section {
+                Section("类型与优先级") {
+                    Picker("类型", selection: $kind) {
+                        Text("事件").tag("event")
+                        Text("状态").tag("state")
+                        Text("指令").tag("command")
+                        Text("结果").tag("result")
+                    }
                     Picker("优先级", selection: $priority) {
                         Text("默认").tag(3)
                         Text("高").tag(4)
                         Text("紧急").tag(5)
                     }
                     .pickerStyle(.segmented)
+                }
+
+                Section("可选字段") {
+                    TextField("标签（逗号分隔）", text: $tagsText)
+                        .zmPlainTextInput()
+                    TextField("点击链接（可选）", text: $click)
+                        .zmPlainTextInput()
+                    #if os(iOS)
+                        .keyboardType(.URL)
+                    #endif
+                    TextField("幂等键（可选，防重复发送）", text: $idempotencyKey)
+                        .zmPlainTextInput()
                 }
 
                 if let error {
@@ -589,7 +618,20 @@ private struct ChuanyanComposeView: View {
         isSending = true
         error = nil
         defer { isSending = false }
-        let failure = await onSubmit(topic, title, message, priority)
+        let tags = tagsText.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let draft = ChuanyanPublishDraft(
+            topic: topic,
+            title: title,
+            message: message,
+            priority: priority,
+            kind: kind,
+            tags: tags,
+            click: click,
+            idempotencyKey: idempotencyKey
+        )
+        let failure = await onSubmit(draft)
         if let failure {
             error = failure
         } else {

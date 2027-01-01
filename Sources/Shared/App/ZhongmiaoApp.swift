@@ -1,5 +1,8 @@
 import SwiftUI
 import ZhongmiaoCore
+#if os(iOS)
+import CoreSpotlight
+#endif
 
 @main
 struct ZhongmiaoApp: App {
@@ -58,16 +61,29 @@ struct ZhongmiaoApp: App {
                 .environment(model)
                 // 界面缩放走环境值：所有原生视图的字号与度量都按它重算。
                 .zmInterfaceScale(scale)
-                .task { await model.bootstrap() }
+                .task {
+                    await model.bootstrap()
+                    #if os(iOS)
+                    await SpotlightIndexer.rebuildIfNeeded()
+                    #endif
+                }
                 // 自定义 URL scheme 的入口（免费账号没有 Universal Links）。
                 .onOpenURL { url in
                     model.handleDeepLink(url)
                 }
+                #if os(iOS)
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    _ = SpotlightIndexer.handle(userActivity: activity)
+                }
+                #endif
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
                 model.refreshAuthorization()
+                #if os(iOS)
+                Task { await SpotlightIndexer.rebuildIfNeeded() }
+                #endif
                 // 开岛要求 App 处于 active。冷启动时演出刷新是在 `didFinishLaunching`
                 // 阶段发起的，那一刻场景还没激活，`Activity.request` 会被系统拒
                 //（报错就是一句 `Target is not foreground`）。这里补一次对齐。

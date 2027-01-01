@@ -389,18 +389,27 @@ final class ChuanyanModel {
     }
 
     /// 发布消息。成功返回 nil，失败返回错误文案。
-    func publish(topic: String, title: String, message: String, priority: Int) async -> String? {
-        let trimmedTopic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
+    func publish(_ draft: ChuanyanPublishDraft) async -> String? {
+        let trimmedTopic = draft.topic.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMessage = draft.message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTopic.isEmpty else { return "请选择一个主题" }
         guard !trimmedMessage.isEmpty else { return "消息内容不能为空" }
+        var normalized = draft
+        normalized.topic = trimmedTopic
+        normalized.message = trimmedMessage
+        normalized.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let click = draft.click?.trimmingCharacters(in: .whitespacesAndNewlines), !click.isEmpty {
+            normalized.click = click
+        } else {
+            normalized.click = nil
+        }
+        if let key = draft.idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            normalized.idempotencyKey = key
+        } else {
+            normalized.idempotencyKey = nil
+        }
         do {
-            try await client.publish(
-                topic: trimmedTopic,
-                message: trimmedMessage,
-                title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                priority: priority
-            )
+            try await client.publish(normalized)
             if selectedTopic == trimmedTopic {
                 await loadMessages()
             } else {
@@ -437,4 +446,51 @@ final class ChuanyanModel {
         )
         await center.cache.save(snapshot, serviceID: "chuanyan")
     }
+}
+
+// MARK: - 令牌管理与发布增强
+
+struct ChuanyanTokenMeta: Codable, Identifiable, Sendable {
+    var id: Int64
+    var name: String
+    var prefix: String?
+    var permissions: [String]
+    var topicPatterns: [String]?
+    var isAdmin: Bool?
+    var createdAt: Int64?
+    var lastUsedAt: Int64?
+    var revokedAt: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case prefix
+        case permissions
+        case topicPatterns = "topic_patterns"
+        case isAdmin = "is_admin"
+        case createdAt = "created_at"
+        case lastUsedAt = "last_used_at"
+        case revokedAt = "revoked_at"
+    }
+
+    var permissionTitle: String {
+        permissions.isEmpty ? "无" : permissions.joined(separator: " · ")
+    }
+}
+
+struct ChuanyanCreatedToken: Codable, Sendable {
+    var token: String
+    var id: Int64?
+    var name: String?
+}
+
+struct ChuanyanPublishDraft: Sendable {
+    var topic: String
+    var title: String
+    var message: String
+    var priority: Int
+    var kind: String
+    var tags: [String]
+    var click: String?
+    var idempotencyKey: String?
 }

@@ -100,4 +100,14 @@ struct ChaxinClient: Sendable {
     func retryNotification(id: Int64) async throws {
         try await http.send("/notifications/\(id)/retry", method: "POST", timeout: 60)
     }
+
+    /// 导出设置与仓库列表的 JSON 备份。
+    func backupData() async throws -> Data {
+        try await http.data("/backup", timeout: 60)
+    }
+
+    /// 从备份 JSON 恢复设置与仓库列表（会覆盖现有数据）。
+    func restoreBackup(_ data: Data) async throws {
+        try await http.send("/restore", method: "POST", body: data, timeout: 120)
+    }
 }
