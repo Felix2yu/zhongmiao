@@ -162,10 +162,19 @@ public struct ChuanyanMessagePage: Codable, Sendable, Equatable {
     public var messages: [ChuanyanMessage]
     /// 本页最后一条消息的序号；下一页把它作为 `after` 传入。
     public var next: Int?
+    /// 响应生成时的服务端 Unix 秒（`server_time`）。游标按服务端时钟推进，
+    /// 避免本机时钟偏快时把新消息的 `time` 截在 `since_time` 之外。
+    public var serverTime: Int?
 
-    public init(messages: [ChuanyanMessage], next: Int? = nil) {
+    public init(messages: [ChuanyanMessage], next: Int? = nil, serverTime: Int? = nil) {
         self.messages = messages
         self.next = next
+        self.serverTime = serverTime
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case messages, next
+        case serverTime = "server_time"
     }
 }
 

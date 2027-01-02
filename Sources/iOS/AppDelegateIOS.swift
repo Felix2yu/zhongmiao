@@ -21,6 +21,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         AppModel.shared.refreshAuthorization()
     }
 
+    /// 系统为后台 URLSession（充电长轮询链）投递完成事件时唤醒 App：进程可能是被重新拉起的，
+    /// 先按当前状态把链接上（设置事件处理器并续跳），再把系统的完成回调交给链，
+    /// 由代理的 `urlSessionDidFinishEvents` 在事件全部投递后调用。
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        guard identifier == ChuanyanWaitChain.sessionIdentifier else { return }
+        AppModel.shared.startChargingWaitIfNeeded()
+        ChuanyanWaitChain.shared.handleBackgroundEvents(completionHandler: completionHandler)
+    }
+
     // 注意：SwiftUI App 走 Scene 生命周期，`applicationDidBecomeActive` 不会被派发。
     // 前台对齐放在 `ZhongmiaoApp` 的 `scenePhase` 里。
 

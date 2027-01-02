@@ -152,7 +152,7 @@ struct SettingsView: View {
 
             MacSettingsGroup(
                 title: "通知",
-                footer: "通知走三条通道：页面内提醒直接桥接为系统通知；传言主题与各应用的通知流由后台刷新拉取；配置中继后还可接收 APNs 推送并补齐漏收事件。各服务用哪条通道在它自己的配置页里选。"
+                footer: "页面内提醒直接桥接为系统通知；传言主题与各应用的通知流在进程存活时走实时流与前台轮询，关窗不退出也保持；配置中继后还可接收 APNs 推送并补齐漏收事件。各服务用哪条通道在它自己的配置页里选。"
             ) {
                 MacSettingsRow(title: "授权状态") {
                     Text(model.notificationStatusText)
@@ -175,6 +175,29 @@ struct SettingsView: View {
                         .toggleStyle(.switch)
                         .controlSize(.zmRow(scale))
                         .accessibilityLabel("后台刷新")
+                }
+
+                MacSettingsDivider()
+
+                MacSettingsRow(title: "后台状态") {
+                    Text(model.backgroundRefreshStatusText)
+                        .foregroundStyle(.secondary)
+                }
+
+                MacSettingsDivider()
+
+                MacSettingsRow(title: "实时流") {
+                    Text(model.chuanyanStreamStatusText)
+                        .foregroundStyle(model.chuanyanStreamConnected ? .secondary : .orange)
+                }
+
+                if let last = model.lastBackgroundSyncAt {
+                    MacSettingsDivider()
+
+                    MacSettingsRow(title: "上次后台同步") {
+                        Text(RelativeTime.short(last))
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 MacSettingsDivider()
@@ -474,6 +497,20 @@ struct SettingsView: View {
 
                 Toggle("后台刷新", isOn: $model.settings.backgroundRefreshEnabled)
 
+                LabeledContent("后台状态", value: model.backgroundRefreshStatusText)
+
+                LabeledContent("实时流", value: model.chuanyanStreamStatusText)
+
+                #if os(iOS)
+                Toggle("充电时后台长轮询", isOn: $model.settings.chargingWaitEnabled)
+
+                LabeledContent("充电长轮询", value: model.chargingWaitStatusText)
+                #endif
+
+                if let last = model.lastBackgroundSyncAt {
+                    LabeledContent("上次后台同步", value: RelativeTime.short(last))
+                }
+
                 LabeledContent("待补发") {
                     Text("\(model.snapshot.pendingCount) 条")
                         .foregroundStyle(model.snapshot.pendingCount > 0 ? .orange : .secondary)
@@ -488,7 +525,7 @@ struct SettingsView: View {
             } header: {
                 Text("通知")
             } footer: {
-                footnote("通知走三条通道：页面内提醒直接桥接为系统通知；传言主题与各应用的通知流由后台刷新拉取；配置中继后还可接收 APNs 推送并补齐漏收事件。各服务用哪条通道在它自己的配置页里选。")
+                footnote("通知走三条通道：页面内提醒直接桥接为系统通知；传言主题与各应用的通知流在 App 打开时走实时流（断线自动退回每 30 秒轮询），切到后台后交给系统调度的后台刷新，时间由系统决定；配置中继后还可接收 APNs 推送并补齐漏收事件。打开「充电时后台长轮询」后，插着电切到后台时会对每个传言主题挂有界长轮询（每 25 秒一跳，有新消息立即唤醒补拉），拔电或回到前台即停，不影响待机耗电；需要传言服务端支持 `wait` 接口，不支持时自动停用。想在不开 App 时也定时拉取，可在「快捷指令 → 自动化」新建一条“特定时间”的自动化，动作选众妙的「同步通知」，并关闭「运行前询问」。")
             }
 
             Section {

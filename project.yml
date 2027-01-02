@@ -100,6 +100,7 @@ targets:
           - remote-notification
         BGTaskSchedulerPermittedIdentifiers:
           - im.yufei.zhongmiao.refresh
+          - im.yufei.zhongmiao.refresh.shows
         # 允许本 App 开启实时活动（灵动岛 / 锁屏卡片）。这是 Info.plist 键，不是付费能力。
         NSSupportsLiveActivities: true
         # 自定义 URL scheme。免费账号拿不到 Associated Domains，Universal Links 不可用，

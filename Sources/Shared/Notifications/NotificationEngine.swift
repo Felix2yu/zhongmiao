@@ -89,6 +89,13 @@ actor NotificationEngine {
         ledger.pendingDelivery.count
     }
 
+    /// 传言通道当前游标（Unix 秒），没有游标时返回 nil。
+    /// 后台长轮询链把它作为 `wait` 的 `since_time`，与正常同步共用同一个游标。
+    func chuanyanCursorSeconds(serviceID: String) -> Int? {
+        guard let cursor = ledger.cursor(for: "\(serviceID)|chuanyan") else { return nil }
+        return Int(cursor.timeIntervalSince1970.rounded(.down))
+    }
+
     func storageDescription() -> String {
         store.sizeDescription
     }
@@ -148,11 +155,17 @@ actor NotificationEngine {
                         chuanyanTargets: poll.clearedTargets,
                         serviceID: target.serviceID
                     )
+                    // 游标按服务端时间推进：本机时钟偏快时若用本地 now，
+                    // 会把此后按服务端时间落在游标之前的消息永久跳过。
+                    // 之前已经被推快的旧游标也要拉回服务端时间，否则新消息永远落在窗口外。
+                    if let serverNow = poll.serverNow {
+                        ledger.rewindCursor(serviceID: "\(target.serviceID)|chuanyan", to: serverNow)
+                    }
                     advanceCursor(
                         key: "\(target.serviceID)|chuanyan",
                         newestAt: poll.newestAt,
                         since: since,
-                        now: now
+                        now: poll.serverNow ?? now
                     )
                 }
 

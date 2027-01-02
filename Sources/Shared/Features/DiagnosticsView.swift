@@ -93,10 +93,21 @@ struct DiagnosticsView: View {
             Section {
                 LabeledContent("网络", value: model.network.summary)
                 LabeledContent("通知授权", value: model.notificationStatusText)
+                LabeledContent("实时流", value: model.chuanyanStreamStatusText)
+                LabeledContent("后台刷新", value: model.backgroundRefreshStatusText)
+                #if os(iOS)
+                LabeledContent("充电长轮询", value: model.chargingWaitStatusText)
+                if let last = model.lastChargingWaitAt {
+                    LabeledContent("上次长轮询唤醒", value: RelativeTime.short(last))
+                }
+                #endif
                 LabeledContent("收件箱", value: "\(model.snapshot.items.count) 条 · 未读 \(model.snapshot.unreadCount)")
                 LabeledContent("待补发", value: "\(model.snapshot.pendingCount) 条")
                 if let last = model.snapshot.lastSyncAt {
                     LabeledContent("上次同步", value: RelativeTime.short(last))
+                }
+                if let last = model.lastBackgroundSyncAt {
+                    LabeledContent("上次后台同步", value: RelativeTime.short(last))
                 }
             } header: {
                 Text("运行状态")
@@ -246,6 +257,20 @@ struct DiagnosticsView: View {
 
                 MacSettingsDivider()
 
+                MacSettingsRow(title: "实时流") {
+                    Text(model.chuanyanStreamStatusText)
+                        .foregroundStyle(.secondary)
+                }
+
+                MacSettingsDivider()
+
+                MacSettingsRow(title: "后台刷新") {
+                    Text(model.backgroundRefreshStatusText)
+                        .foregroundStyle(.secondary)
+                }
+
+                MacSettingsDivider()
+
                 MacSettingsRow(title: "收件箱") {
                     Text("\(model.snapshot.items.count) 条 · 未读 \(model.snapshot.unreadCount)")
                         .foregroundStyle(.secondary)
@@ -262,6 +287,15 @@ struct DiagnosticsView: View {
                     MacSettingsDivider()
 
                     MacSettingsRow(title: "上次同步") {
+                        Text(RelativeTime.short(last))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if let last = model.lastBackgroundSyncAt {
+                    MacSettingsDivider()
+
+                    MacSettingsRow(title: "上次后台同步") {
                         Text(RelativeTime.short(last))
                             .foregroundStyle(.secondary)
                     }

@@ -199,6 +199,8 @@ struct FeedClients: Sendable {
         var clearedTargets: [String] = []
         /// 本批消息的最新时间，用来推进游标。
         var newestAt: Date?
+        /// 服务端响应自带的时间（`server_time`）；用它推进游标，避免本机时钟偏快跳过消息。
+        var serverNow: Date?
     }
 
     /// 标记已读请求的结果。
@@ -231,6 +233,7 @@ struct FeedClients: Sendable {
         let pageSize = 200
         var result = ChuanyanPollResult()
         var newest: Date?
+        var serverNow: Date?
         var cleared = Set<String>()
         var after = 0
 
@@ -256,6 +259,9 @@ struct FeedClients: Sendable {
                 throw IntegrationAPIError.decoding("传言消息：\(error.localizedDescription)")
             }
 
+            if let serverTime = page.serverTime {
+                serverNow = Date(timeIntervalSince1970: TimeInterval(serverTime))
+            }
             for message in page.messages {
                 if let time = message.time {
                     let date = Date(timeIntervalSince1970: TimeInterval(time))
@@ -277,6 +283,7 @@ struct FeedClients: Sendable {
 
         result.clearedTargets = Array(cleared)
         result.newestAt = newest
+        result.serverNow = serverNow
         return result
     }
 

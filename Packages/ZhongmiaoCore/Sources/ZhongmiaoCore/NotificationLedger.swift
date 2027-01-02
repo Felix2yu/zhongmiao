@@ -177,6 +177,18 @@ public struct NotificationLedger: Codable, Sendable {
         return true
     }
 
+    /// 把游标回拨到服务端给出的时间。
+    ///
+    /// 只用于纠正“本机时钟曾偏快、把游标推到服务端未来”的通道：回拨后下一轮会
+    /// 多拉一段已经见过的历史，按事件键去重不会重复弹；不回拨的话，服务端时间
+    /// 落在旧游标之前的新消息会被永久跳过。
+    @discardableResult
+    public mutating func rewindCursor(serviceID: String, to date: Date) -> Bool {
+        guard let existing = cursors[serviceID], existing > date else { return false }
+        cursors[serviceID] = date
+        return true
+    }
+
     /// 冷启动的拉取起点：有游标用游标，否则回看最近 `lookback`。
     public func fetchSince(serviceID: String, lookback: TimeInterval = 86_400, now: Date = Date()) -> Date {
         cursors[serviceID] ?? now.addingTimeInterval(-lookback)

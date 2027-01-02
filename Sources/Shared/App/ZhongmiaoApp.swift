@@ -90,7 +90,8 @@ struct ZhongmiaoApp: App {
                 Task { @MainActor in
                     await model.alignShowIsland()
                 }
-                // 回到前台：把离线期间积压的补发掉，并拉一次最新。
+                // 回到前台：先恢复实时流与兜底轮询，再把离线期间积压的补发掉并拉一次最新。
+                model.startRealtimeChannels()
                 model.syncNow(reason: "回到前台")
             case .background:
                 model.persistOnBackground()

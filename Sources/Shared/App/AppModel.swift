@@ -70,6 +70,32 @@ final class AppModel {
     private var hasActivated = false
     /// 服务端上次拒绝「标记已读」时用的令牌。换了令牌才值得再试。
     private var chuanyanRejectedToken: String?
+    /// 前台实时通道：传言 SSE 客户端 + 30 秒兜底轮询。
+    private let chuanyanStream = ChuanyanStreamCoordinator()
+    private var foregroundPollTask: Task<Void, Never>?
+    private var realtimeRunning = false
+    private var lastStreamSyncAt = Date.distantPast
+    private var streamSyncScheduled = false
+    /// 传言实时流是否已建连（诊断与设置页展示）。
+    private(set) var chuanyanStreamConnected = false
+    /// 最近一次后台刷新真正跑完的时间（诊断与设置页展示）。
+    private(set) var lastBackgroundSyncAt: Date?
+    #if os(iOS)
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var backgroundGraceTask: Task<Void, Never>?
+    /// 充电时的后台长轮询链（仅后台、仅充电运行；拔电即停）。
+    private let chargingWait = ChuanyanWaitChain.shared
+    private var chargingWaitActive = false
+    private var chargingWaitHops = 0
+    private var chargingWaitFailureCount = 0
+    private var chargingWaitSyncScheduled = false
+    private var chargingWaitRetryTask: Task<Void, Never>?
+    private var chargingWaitBatteryObserver: NSObjectProtocol?
+    /// 最近一次被后台长轮询唤醒并触发同步的时间（诊断与设置页展示）。
+    private(set) var lastChargingWaitAt: Date?
+    /// 后台长轮询最近一次失败或停止的原因（诊断与设置页展示）。
+    private(set) var chargingWaitNote: String?
+    #endif
 
     // MARK: - 页面路由
 
@@ -193,7 +219,9 @@ final class AppModel {
             registerForRemoteNotifications()
         }
         scheduleBackgroundRefresh()
+        scheduleShowRefresh()
         syncNow(reason: "启动")
+        startRealtimeChannels()
         refreshWidgetSnapshot()
         if network.isOnline {
             await integrations.flushOfflineDrafts()
@@ -491,6 +519,7 @@ final class AppModel {
         ChuanyanSubscriptionStore.save(chuanyanTopics)
         appendLog("订阅传言主题：\(topic)")
         syncNow(reason: "订阅传言主题")
+        refreshRealtimeChannels()
         return nil
     }
 
@@ -499,6 +528,7 @@ final class AppModel {
         chuanyanTopics.removeAll { $0 == topic }
         ChuanyanSubscriptionStore.save(chuanyanTopics)
         appendLog("取消订阅传言主题：\(topic)")
+        refreshRealtimeChannels()
     }
 
     func isChuanyanTopicSubscribed(_ topic: String) -> Bool {
@@ -595,32 +625,48 @@ final class AppModel {
         isSyncing = true
 
         Task {
-            var nextReason: String? = reason
-            while let currentReason = nextReason {
-                // 每轮都重新取：补跑时要拿恢复后的在线状态与最新设置。
-                let targets = buildTargets()
-                let online = network.isOnline
-                let lookback = settings.lookbackHours
-                let result = await engine.sync(targets: targets, isOnline: online, lookbackHours: lookback)
-                snapshot = result.snapshot
-                lastReport = result.report
-                appendLog("同步（\(currentReason)）：\(result.report.summaryText)")
-                if currentReason == "手动" || result.report.inserted > 0 {
-                    toast = result.report.summaryText
-                }
-                nextReason = pendingSyncReason
-                pendingSyncReason = nil
-            }
-            isSyncing = false
-            refreshWidgetSnapshot()
+            await runSyncLoop(startingWith: reason)
         }
     }
 
-    /// 重连：先把积压投递掉，再全量补拉一次。
+    /// 跑一轮同步并等它真正结束再返回。快捷指令自动化在后台拉起 App 时用：
+    /// 进程随时会被挂起，不能像前台那样把工作交给一个后台 Task 就走。
+    func syncAndWait(reason: String) async {
+        while isSyncing {
+            if Task.isCancelled { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        isSyncing = true
+        await runSyncLoop(startingWith: reason)
+    }
+
+    private func runSyncLoop(startingWith reason: String) async {
+        var nextReason: String? = reason
+        while let currentReason = nextReason {
+            // 每轮都重新取：补跑时要拿恢复后的在线状态与最新设置。
+            let targets = buildTargets()
+            let online = network.isOnline
+            let lookback = settings.lookbackHours
+            let result = await engine.sync(targets: targets, isOnline: online, lookbackHours: lookback)
+            snapshot = result.snapshot
+            lastReport = result.report
+            appendLog("同步（\(currentReason)）：\(result.report.summaryText)")
+            if currentReason == "手动" || result.report.inserted > 0 {
+                toast = result.report.summaryText
+            }
+            nextReason = pendingSyncReason
+            pendingSyncReason = nil
+        }
+        isSyncing = false
+        refreshWidgetSnapshot()
+    }
+
+    /// 重连：先把积压投递掉，再全量补拉一次，并把前台流按新网络重连。
     func handleReconnect() {
         appendLog("网络已恢复，开始补发")
         Task { await integrations.flushOfflineDrafts() }
         syncNow(reason: "重连")
+        refreshRealtimeChannels(force: true)
     }
 
     func refreshSnapshot() {
@@ -821,6 +867,14 @@ final class AppModel {
     func persistSettings() {
         SettingsStorage.save(settings)
         Task { await engine.setCapacity(settings.inboxCapacity) }
+        // 令牌、传言地址或主题配置可能变了：目标没变时是空操作，变了才重连。
+        refreshRealtimeChannels()
+        #if os(iOS)
+        // 关掉任一相关开关就停掉后台长轮询链；开着时若正处后台充电，下次进后台会重新启动。
+        if !settings.backgroundRefreshEnabled || !settings.chargingWaitEnabled {
+            stopChargingWait(reason: "设置已关闭")
+        }
+        #endif
     }
 
     func resetService(_ serviceID: String) {
@@ -902,12 +956,116 @@ final class AppModel {
         "由系统管理"
     }
 
+    // MARK: - 前台实时通道
+
+    /// 开启前台实时通道：传言 SSE（收到即触发同步）+ 30 秒兜底轮询。
+    ///
+    /// 只在 iOS 前台、macOS 进程存活期间保持；iOS 进后台时由 `persistOnBackground` 停掉，
+    /// 后台到达仍交给系统调度（BGTask / 后台宽限 / 快捷指令自动化）。
+    func startRealtimeChannels(force: Bool = false) {
+        #if os(iOS)
+        // 只在前台开启 SSE 与兜底轮询：后台被 URLSession 事件唤醒时 bootstrap 也可能走到这里，
+        // 那一刻场景还是后台——前台流交给 `scenePhase` 回到 .active 再启动，后台则走长轮询链。
+        guard UIApplication.shared.applicationState == .active else { return }
+        // 回到前台就停掉充电长轮询链，前台走 SSE + 兜底轮询。
+        stopChargingWait(reason: "回到前台")
+        #endif
+        realtimeRunning = true
+        refreshRealtimeChannels(force: force)
+        startForegroundPoll()
+    }
+
+    /// 停止前台实时通道（进后台时调用）。
+    func stopRealtimeChannels() {
+        realtimeRunning = false
+        foregroundPollTask?.cancel()
+        foregroundPollTask = nil
+        streamSyncScheduled = false
+        chuanyanStream.stop()
+        chuanyanStreamConnected = false
+    }
+
+    /// 目标集合没变时是空操作；变了（订阅变化、令牌/地址变更）才重开连接。
+    private func refreshRealtimeChannels(force: Bool = false) {
+        guard realtimeRunning else { return }
+        chuanyanStream.start(
+            targets: chuanyanStreamTargets(),
+            force: force,
+            onActivity: { [weak self] in self?.handleStreamActivity() },
+            onStateChange: { [weak self] connected in self?.chuanyanStreamConnected = connected }
+        )
+    }
+
+    /// 所有配置了传言主题的目标里，按「地址 + 主题」去重后的实时订阅目标。
+    private func chuanyanStreamTargets() -> [ChuanyanStreamTarget] {
+        var seen = Set<String>()
+        var targets: [ChuanyanStreamTarget] = []
+        for target in buildTargets() {
+            guard let topic = target.chuanyanTopic,
+                  let base = target.chuanyanBaseURL,
+                  !target.chuanyanToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let key = base.absoluteString + "|" + topic
+            guard seen.insert(key).inserted else { continue }
+            targets.append(ChuanyanStreamTarget(baseURL: base, topic: topic, token: target.chuanyanToken))
+        }
+        return targets
+    }
+
+    /// SSE 只是“触发器”：活动合并节流成一次现有 `syncNow`，正文、去重、游标照旧走同步链路。
+    private func handleStreamActivity() {
+        guard realtimeRunning else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastStreamSyncAt) >= 2 {
+            lastStreamSyncAt = now
+            syncNow(reason: "传言实时")
+            return
+        }
+        guard !streamSyncScheduled else { return }
+        streamSyncScheduled = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self else { return }
+            self.streamSyncScheduled = false
+            guard self.realtimeRunning else { return }
+            self.lastStreamSyncAt = Date()
+            self.syncNow(reason: "传言实时")
+        }
+    }
+
+    /// 前台兜底轮询（仅配了传言主题时运行）：SSE 断开时每 30 秒拉一次，是前台到达的
+    /// 唯一途径；SSE 在线时降到每 2 分钟一次对账，兜住“流静默失效但没报错”的情况，
+    /// 同时避免每 30 秒把所有通道都扫一遍。
+    private func startForegroundPoll() {
+        foregroundPollTask?.cancel()
+        foregroundPollTask = Task { [weak self] in
+            var connectedTicks = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled, let self else { return }
+                guard !self.chuanyanStreamTargets().isEmpty else { continue }
+                if self.chuanyanStreamConnected {
+                    connectedTicks += 1
+                    if connectedTicks < 4 { continue }
+                }
+                connectedTicks = 0
+                self.syncNow(reason: "周期")
+            }
+        }
+    }
+
     // MARK: - 后台任务
 
     func scheduleBackgroundRefresh() {
         #if os(iOS)
         guard settings.backgroundRefreshEnabled else { return }
-        BackgroundSync.schedule(after: 20 * 60)
+        BackgroundSync.scheduleSync(after: 15 * 60)
+        #endif
+    }
+
+    func scheduleShowRefresh() {
+        #if os(iOS)
+        guard settings.showsEnabled else { return }
+        BackgroundSync.scheduleShows(after: 30 * 60)
         #endif
     }
 
@@ -917,6 +1075,7 @@ final class AppModel {
         let result = await engine.sync(targets: targets, isOnline: network.isOnline, lookbackHours: settings.lookbackHours)
         snapshot = result.snapshot
         lastReport = result.report
+        lastBackgroundSyncAt = Date()
         scheduleBackgroundRefresh()
         appendLog("后台同步：\(result.report.summaryText)")
     }
@@ -924,6 +1083,244 @@ final class AppModel {
     func persistOnBackground() {
         SettingsStorage.save(settings)
         scheduleBackgroundRefresh()
+        scheduleShowRefresh()
+        #if os(iOS)
+        // 进后台先停前台流与轮询，再用系统给的短暂宽限补拉最后几次；
+        // 宽限之外若正在充电，则交给后台长轮询链（有新消息即唤醒）。
+        stopRealtimeChannels()
+        beginBackgroundGrace()
+        startChargingWaitIfNeeded()
+        #endif
+    }
+
+    #if os(iOS)
+    /// 进入后台后的短宽限：系统通常还会留约 30 秒，立即补拉一次并在宽限内每 6 秒再补拉；
+    /// 宽限结束（自己计时到）或系统回收（expirationHandler）都主动收尾，不赌系统给多久。
+    private func beginBackgroundGrace() {
+        guard settings.backgroundRefreshEnabled else { return }
+        syncNow(reason: "进入后台")
+        guard backgroundTaskID == .invalid else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "im.yufei.zhongmiao.grace") { [weak self] in
+            Task { @MainActor in self?.endBackgroundGrace() }
+        }
+        guard backgroundTaskID != .invalid else { return }
+        backgroundGraceTask?.cancel()
+        backgroundGraceTask = Task { [weak self] in
+            for _ in 0..<4 {
+                try? await Task.sleep(for: .seconds(6))
+                guard !Task.isCancelled, let self else { return }
+                self.syncNow(reason: "后台宽限")
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.endBackgroundGrace()
+        }
+    }
+
+    private func endBackgroundGrace() {
+        backgroundGraceTask?.cancel()
+        backgroundGraceTask = nil
+        guard backgroundTaskID != .invalid else { return }
+        let taskID = backgroundTaskID
+        backgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(taskID)
+    }
+
+    // MARK: - 充电时后台长轮询（仅后台、仅充电）
+
+    /// 是否插着电（充电中或已充满）。长轮询链每 25 秒一跳，只在插电时跑。
+    static func isCharging() -> Bool {
+        let device = UIDevice.current
+        if !device.isBatteryMonitoringEnabled {
+            device.isBatteryMonitoringEnabled = true
+        }
+        return device.batteryState == .charging || device.batteryState == .full
+    }
+
+    /// 启动充电长轮询链：需要「系统后台刷新与应用内开关都开着 + 在充电 + 有传言主题 +
+    /// App 不在前台」。由 `persistOnBackground` 与「后台 URLSession 唤醒后重建」两处调用。
+    func startChargingWaitIfNeeded() {
+        guard UIApplication.shared.applicationState != .active else { return }
+        guard settings.backgroundRefreshEnabled, settings.chargingWaitEnabled else { return }
+        guard Self.isCharging() else { return }
+        guard !chuanyanWaitTargets().isEmpty else { return }
+        guard !chargingWaitActive else { return }
+        chargingWaitActive = true
+        chargingWaitHops = 0
+        chargingWaitFailureCount = 0
+        chargingWaitNote = nil
+        chargingWait.setOnFinish { [weak self] plan, outcome in
+            self?.handleChargingWaitResult(plan: plan, outcome: outcome)
+        }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        chargingWaitBatteryObserver = NotificationCenter.default.addObserver(
+            forName: UIDevice.batteryStateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.chargingWaitActive else { return }
+                if !Self.isCharging() {
+                    self.stopChargingWait(reason: "已拔电")
+                }
+            }
+        }
+        appendLog("后台长轮询已启动（充电中）")
+        pumpChargingWait()
+    }
+
+    /// 停止长轮询链（回前台、拔电、关闭开关、服务端不支持时调用）。幂等。
+    func stopChargingWait(reason: String) {
+        guard chargingWaitActive || chargingWaitBatteryObserver != nil else { return }
+        let wasActive = chargingWaitActive
+        chargingWaitActive = false
+        chargingWaitSyncScheduled = false
+        chargingWaitRetryTask?.cancel()
+        chargingWaitRetryTask = nil
+        if let observer = chargingWaitBatteryObserver {
+            NotificationCenter.default.removeObserver(observer)
+            chargingWaitBatteryObserver = nil
+        }
+        chargingWait.setOnFinish(nil)
+        chargingWait.cancelAll()
+        if wasActive {
+            appendLog("后台长轮询已停止：\(reason)")
+        }
+    }
+
+    /// 每个「地址 + 主题」去重后的长轮询目标，带上各自的 serviceID 供查游标。
+    private func chuanyanWaitTargets() -> [(serviceID: String, target: ChuanyanStreamTarget)] {
+        var seen = Set<String>()
+        var result: [(serviceID: String, target: ChuanyanStreamTarget)] = []
+        for target in buildTargets() {
+            guard let topic = target.chuanyanTopic,
+                  let base = target.chuanyanBaseURL,
+                  !target.chuanyanToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let key = base.absoluteString + "|" + topic
+            guard seen.insert(key).inserted else { continue }
+            result.append((target.serviceID, ChuanyanStreamTarget(baseURL: base, topic: topic, token: target.chuanyanToken)))
+        }
+        return result
+    }
+
+    /// 为每个主题提交一跳 wait；同一主题已在途时由链内部按 key 去重。
+    /// 还没建立游标的主题传 0：服务端会立刻返回存量消息，同步一轮后游标即建立。
+    private func pumpChargingWait() {
+        guard chargingWaitActive else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let targets = self.chuanyanWaitTargets()
+            guard !targets.isEmpty else { return }
+            for (serviceID, target) in targets {
+                guard self.chargingWaitActive else { return }
+                let since = await self.engine.chuanyanCursorSeconds(serviceID: serviceID) ?? 0
+                guard self.chargingWaitActive else { return }
+                self.chargingWait.submit(
+                    ChuanyanWaitChain.Plan(
+                        baseURL: target.baseURL,
+                        topic: target.topic,
+                        token: target.token,
+                        serviceID: serviceID,
+                        sinceTime: since
+                    )
+                )
+            }
+        }
+    }
+
+    private func handleChargingWaitResult(plan: ChuanyanWaitChain.Plan, outcome: ChuanyanWaitChain.Outcome) {
+        guard chargingWaitActive else { return }
+        switch outcome {
+        case .cancelled:
+            return
+        case .ok:
+            chargingWaitFailureCount = 0
+            chargingWaitHops += 1
+            lastChargingWaitAt = Date()
+            scheduleChargingWaitSync()
+        case .unsupported(let status):
+            let note: String
+            if status == 401 || status == 403 {
+                note = "传言令牌被拒绝（HTTP \(status)）"
+            } else {
+                note = "服务端不支持 wait（HTTP \(status)）"
+            }
+            chargingWaitNote = note
+            appendLog("后台长轮询已停用：\(note)")
+            stopChargingWait(reason: "服务端不支持")
+        case .failure(let message):
+            chargingWaitFailureCount += 1
+            chargingWaitNote = "最近一次失败：\(message)"
+            appendLog("后台长轮询失败：\(message)")
+            scheduleChargingWaitRetry()
+        }
+    }
+
+    /// 唤醒后的同步合并成一轮：多个主题同时返回也只跑一次 `syncAndWait`，跑完再统一续跳。
+    /// 同步期间挂一个后台任务断言，避免「URLSession 完成事件收尾后系统立刻挂起 App」把
+    /// 正在拉取/投递的这一轮掐断。
+    private func scheduleChargingWaitSync() {
+        guard chargingWaitActive, !chargingWaitSyncScheduled else { return }
+        chargingWaitSyncScheduled = true
+        Task { [weak self] in
+            guard let self else { return }
+            let assertion = UIApplication.shared.beginBackgroundTask(
+                withName: "im.yufei.zhongmiao.wait-sync",
+                expirationHandler: nil
+            )
+            await self.syncAndWait(reason: "后台长轮询")
+            if assertion != .invalid {
+                UIApplication.shared.endBackgroundTask(assertion)
+            }
+            self.chargingWaitSyncScheduled = false
+            guard self.chargingWaitActive else { return }
+            self.pumpChargingWait()
+        }
+    }
+
+    /// 失败退避：2、4、8、16、32 秒后重发这一跳；成功即清零。
+    private func scheduleChargingWaitRetry() {
+        guard chargingWaitActive else { return }
+        chargingWaitRetryTask?.cancel()
+        let exponent = min(chargingWaitFailureCount, 5)
+        let delay = min(60, 1 << exponent)
+        chargingWaitRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, self.chargingWaitActive else { return }
+            self.pumpChargingWait()
+        }
+    }
+
+    /// 充电长轮询状态，设置与诊断页展示。
+    var chargingWaitStatusText: String {
+        if !settings.chargingWaitEnabled { return "应用内已关闭" }
+        if chargingWaitActive {
+            if let chargingWaitNote {
+                return "运行中（第 \(chargingWaitHops) 跳）· \(chargingWaitNote)"
+            }
+            return "运行中（第 \(chargingWaitHops) 跳）"
+        }
+        return chargingWaitNote ?? "未运行（仅在后台且充电时启用）"
+    }
+    #endif
+
+    /// 实时流状态，诊断与设置页展示。
+    var chuanyanStreamStatusText: String {
+        chuanyanStreamConnected ? "实时流已连接" : "未连接（每 30 秒轮询兜底）"
+    }
+
+    /// 后台刷新在“应用内开关 + 系统设置”两层的真实状态，避免以为开着其实被系统关掉。
+    var backgroundRefreshStatusText: String {
+        #if os(iOS)
+        guard settings.backgroundRefreshEnabled else { return "应用内已关闭" }
+        switch UIApplication.shared.backgroundRefreshStatus {
+        case .available: return "系统允许"
+        case .denied: return "系统已关闭（设置 → 通用 → 后台 App 刷新）"
+        case .restricted: return "受系统限制"
+        @unknown default: return "未知"
+        }
+        #else
+        return "macOS 进程常驻，不依赖后台刷新"
+        #endif
     }
 
     // MARK: - 日志

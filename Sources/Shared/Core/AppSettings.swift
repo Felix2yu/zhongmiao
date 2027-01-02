@@ -73,6 +73,9 @@ struct AppSettings: Codable, Hashable, Sendable {
     var chuanyanBaseURLOverride: String
     /// 后台刷新开关。
     var backgroundRefreshEnabled: Bool
+    /// 充电时的后台长轮询开关（仅 iOS）：进入后台且正在充电时，用后台 URLSession
+    /// 循环调用传言的 `wait` 接口，新消息到达立即唤醒补拉；拔电、回前台或关闭开关即停。
+    var chargingWaitEnabled: Bool
     /// 冷启动回看窗口（小时）。
     var lookbackHours: Int
     /// 收件箱容量。
@@ -150,6 +153,7 @@ struct AppSettings: Codable, Hashable, Sendable {
         relayURL: String = "",
         chuanyanBaseURLOverride: String = "",
         backgroundRefreshEnabled: Bool = true,
+        chargingWaitEnabled: Bool = true,
         lookbackHours: Int = 24,
         inboxCapacity: Int = 500,
         showServiceCapabilityTags: Bool = AppSettings.defaultShowsCapabilityTags,
@@ -168,6 +172,7 @@ struct AppSettings: Codable, Hashable, Sendable {
         self.relayURL = relayURL
         self.chuanyanBaseURLOverride = chuanyanBaseURLOverride
         self.backgroundRefreshEnabled = backgroundRefreshEnabled
+        self.chargingWaitEnabled = chargingWaitEnabled
         self.lookbackHours = lookbackHours
         self.inboxCapacity = inboxCapacity
         self.showServiceCapabilityTags = showServiceCapabilityTags
@@ -186,7 +191,7 @@ struct AppSettings: Codable, Hashable, Sendable {
         case addressing, servicePreferences, relayURL
         /// 沿用旧键名，保证升级后单独填过的地址不丢。
         case chuanyanBaseURLOverride = "ntfyBaseURLOverride"
-        case backgroundRefreshEnabled, lookbackHours, inboxCapacity
+        case backgroundRefreshEnabled, chargingWaitEnabled, lookbackHours, inboxCapacity
         case showServiceCapabilityTags
         case interfaceScale
         case keepExternalLinksInApp
@@ -204,6 +209,7 @@ struct AppSettings: Codable, Hashable, Sendable {
         relayURL = try container.decodeIfPresent(String.self, forKey: .relayURL) ?? ""
         chuanyanBaseURLOverride = try container.decodeIfPresent(String.self, forKey: .chuanyanBaseURLOverride) ?? ""
         backgroundRefreshEnabled = try container.decodeIfPresent(Bool.self, forKey: .backgroundRefreshEnabled) ?? true
+        chargingWaitEnabled = try container.decodeIfPresent(Bool.self, forKey: .chargingWaitEnabled) ?? true
         lookbackHours = try container.decodeIfPresent(Int.self, forKey: .lookbackHours) ?? 24
         inboxCapacity = try container.decodeIfPresent(Int.self, forKey: .inboxCapacity) ?? 500
         showServiceCapabilityTags = try container.decodeIfPresent(Bool.self, forKey: .showServiceCapabilityTags)

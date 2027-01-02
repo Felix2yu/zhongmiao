@@ -210,6 +210,17 @@ struct ChuanyanTests {
         )
         #expect(page.messages.map(\.id) == ["a", "b"])
         #expect(page.next == 42)
+        #expect(page.serverTime == nil)
+    }
+
+    @Test("分页响应解码 server_time（旧服务端缺字段时为 nil）")
+    func decodesServerTime() throws {
+        let page = try JSONDecoder().decode(
+            ChuanyanMessagePage.self,
+            from: Data(#"{"messages":[],"next":7,"server_time":1700000000}"#.utf8)
+        )
+        #expect(page.next == 7)
+        #expect(page.serverTime == 1_700_000_000)
     }
 }
 

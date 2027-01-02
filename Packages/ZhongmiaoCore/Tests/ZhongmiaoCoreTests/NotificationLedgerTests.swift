@@ -89,6 +89,20 @@ struct NotificationLedgerTests {
         #expect(ledger.cursor(for: "shenshi") == t2)
     }
 
+    @Test("时钟纠偏只回拨、不前进")
+    func rewindCursorOnlyMovesBackwards() {
+        var ledger = NotificationLedger()
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 没有游标时回拨是空操作（不能凭空造出游标）。
+        #expect(!ledger.rewindCursor(serviceID: "chuanyan|chuanyan", to: t1))
+
+        ledger.advanceCursor(serviceID: "chuanyan|chuanyan", to: t1.addingTimeInterval(3600))
+        #expect(!ledger.rewindCursor(serviceID: "chuanyan|chuanyan", to: t1.addingTimeInterval(7200)))
+        #expect(ledger.rewindCursor(serviceID: "chuanyan|chuanyan", to: t1))
+        #expect(ledger.cursor(for: "chuanyan|chuanyan") == t1)
+    }
+
     @Test("冷启动回看窗口默认一天")
     func fetchSinceFallsBackToLookback() {
         var ledger = NotificationLedger()
