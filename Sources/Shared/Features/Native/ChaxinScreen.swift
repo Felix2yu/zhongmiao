@@ -560,6 +560,7 @@ private struct ChaxinSettingsSheet: View {
                 Section {
                     SecureField("粘贴新的 GitHub Token", text: $newToken)
                         .zmPlainTextInput()
+                        .zmCredentialAutofill(.password)
                     Button(isSaving ? "保存中…" : "保存 Token") {
                         Task { await save(newToken) }
                     }

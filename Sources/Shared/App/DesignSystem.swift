@@ -257,4 +257,23 @@ extension View {
         self.autocorrectionDisabled()
         #endif
     }
+
+    /// 凭据类输入（账号、密码、口令、令牌）声明内容类型，让系统密码自动填充与
+    /// 1Password / Bitwarden 等密码软件能识别并填入已保存的凭据。
+    /// 搜索、备注等普通输入不要调用，否则会被密码软件误当成登录表单。
+    @ViewBuilder
+    func zmCredentialAutofill(_ kind: ZMCredentialContent) -> some View {
+        switch kind {
+        case .username:
+            textContentType(.username)
+        case .password:
+            textContentType(.password)
+        }
+    }
+}
+
+/// 凭据输入的内容类型，供 `zmCredentialAutofill(_:)` 使用。
+enum ZMCredentialContent {
+    case username
+    case password
 }

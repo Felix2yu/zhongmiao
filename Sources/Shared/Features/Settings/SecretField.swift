@@ -20,6 +20,7 @@ struct SecretField: View {
             if editing {
                 SecureField(title, text: $draft)
                     .zmPlainTextInput()
+                    .zmCredentialAutofill(.password)
 
                 HStack(spacing: 14) {
                     Button("保存") { save() }

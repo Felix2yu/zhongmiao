@@ -38,6 +38,7 @@ struct CredentialSheet: View {
                     case .bearerToken:
                         SecureField("访问令牌 / API Key", text: $token)
                             .zmPlainTextInput()
+                            .zmCredentialAutofill(.password)
                         if !existingToken.isEmpty {
                             Text("已保存令牌；留空表示不修改。")
                                 .zmFont(.caption)
@@ -46,11 +47,14 @@ struct CredentialSheet: View {
                     case .login, .sessionCookie:
                         TextField("账号", text: $username)
                             .zmPlainTextInput()
+                            .zmCredentialAutofill(.username)
                         SecureField(hasStoredPassword ? "密码（留空则不修改）" : "密码", text: $password)
                             .zmPlainTextInput()
+                            .zmCredentialAutofill(.password)
                     case .passcode:
                         SecureField(hasStoredPassword ? "访问口令（留空则不修改）" : "访问口令", text: $password)
                             .zmPlainTextInput()
+                            .zmCredentialAutofill(.password)
                         if hasStoredPassword {
                             Text("已保存口令；留空表示不修改。")
                                 .zmFont(.caption)
