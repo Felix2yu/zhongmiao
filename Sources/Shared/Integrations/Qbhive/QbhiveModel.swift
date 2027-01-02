@@ -117,8 +117,24 @@ final class QbhiveModel {
         isLoading = false
     }
 
-    func perform(_ action: String, on torrent: QbhiveTorrent) async {
+    func perform(_ action: String, on torrent: QbhiveTorrent, isOffline: Bool = false) async {
         guard !busyHashes.contains(torrent.hash) else { return }
+        if isOffline {
+            let actionTitle: String
+            switch action {
+            case "pause": actionTitle = "暂停"
+            case "resume": actionTitle = "继续"
+            case "recheck": actionTitle = "校验"
+            default: actionTitle = action
+            }
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qbhive",
+                kind: .qbhiveAction,
+                title: "\(actionTitle)下载：\(torrent.name)",
+                payload: ["hash": torrent.hash, "action": action]
+            ))
+            return
+        }
         busyHashes.insert(torrent.hash)
         do {
             try await client.perform(action, hash: torrent.hash)
@@ -131,8 +147,17 @@ final class QbhiveModel {
     }
 
     /// 单任务上传限速，`kb` 为 0 表示不限速。
-    func setUploadLimit(_ kb: Int, on torrent: QbhiveTorrent) async {
+    func setUploadLimit(_ kb: Int, on torrent: QbhiveTorrent, isOffline: Bool = false) async {
         guard !busyHashes.contains(torrent.hash) else { return }
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qbhive",
+                kind: .qbhiveUploadLimit,
+                title: "上传限速 \(kb == 0 ? "不限" : "\(kb) KB/s")：\(torrent.name)",
+                payload: ["hash": torrent.hash, "kb": String(kb)]
+            ))
+            return
+        }
         busyHashes.insert(torrent.hash)
         do {
             try await client.setUploadLimit(hash: torrent.hash, kb: kb)
@@ -186,8 +211,17 @@ final class QbhiveModel {
     }
 
     /// 删除任务。返回错误文案；nil 表示已提交并刷新。
-    func deleteTorrent(_ torrent: QbhiveTorrent, deleteFiles: Bool) async -> String? {
+    func deleteTorrent(_ torrent: QbhiveTorrent, deleteFiles: Bool, isOffline: Bool = false) async -> String? {
         guard !busyHashes.contains(torrent.hash) else { return nil }
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qbhive",
+                kind: .qbhiveDeleteTorrent,
+                title: "删除下载：\(torrent.name)",
+                payload: ["hash": torrent.hash, "delete_files": deleteFiles ? "1" : "0"]
+            ))
+            return nil
+        }
         busyHashes.insert(torrent.hash)
         defer { busyHashes.remove(torrent.hash) }
         do {
@@ -217,7 +251,21 @@ final class QbhiveModel {
         }
     }
 
-    func saveLimiter(_ config: QbhiveLimiterConfig) async -> String? {
+    func saveLimiter(_ config: QbhiveLimiterConfig, isOffline: Bool = false) async -> String? {
+        if isOffline {
+            guard let data = try? JSONEncoder().encode(config),
+                  let text = String(data: data, encoding: .utf8) else {
+                return "无法保存全局限速配置"
+            }
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qbhive",
+                kind: .qbhiveLimiter,
+                title: "全局限速",
+                payload: ["config": text]
+            ))
+            limiter = config
+            return nil
+        }
         do {
             try await client.saveLimiterConfig(config)
             limiter = config

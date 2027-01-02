@@ -103,8 +103,29 @@ final class ShenshiModel {
     }
 
     /// 返回 nil 表示成功，否则是错误文案。
-    func batch(_ action: String) async -> String? {
+    func batch(_ action: String, isOffline: Bool = false) async -> String? {
         guard !selectedIDs.isEmpty else { return "未选择任务" }
+        if isOffline {
+            let ids = Array(selectedIDs)
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "shenshi",
+                kind: .shenshiTaskBatch,
+                title: action == "delete" ? "批量删除 \(ids.count) 个任务" : "批量完成 \(ids.count) 个任务",
+                payload: ["ids": ids.map(String.init).joined(separator: ","), "action": action]
+            ))
+            if var value = snapshot {
+                if action == "delete" {
+                    value.today.removeAll { ids.contains($0.id) }
+                    value.overdue.removeAll { ids.contains($0.id) }
+                } else if action == "complete" {
+                    value.today = value.today.map { ids.contains($0.id) ? $0.withDone(true) : $0 }
+                    value.overdue = value.overdue.map { ids.contains($0.id) ? $0.withDone(true) : $0 }
+                }
+                snapshot = value
+            }
+            selectedIDs.removeAll()
+            return nil
+        }
         isBatchBusy = true
         defer { isBatchBusy = false }
         do {
@@ -194,7 +215,22 @@ final class ShenshiModel {
     ) async -> String? {
         let day = dueDate.map(ShenshiDate.dayString(from:))
         if isOffline {
-            guard task == nil else { return "编辑任务需要联网" }
+            if let task {
+                center.enqueueDraft(
+                    OfflineDraft(
+                        serviceID: "shenshi",
+                        kind: .shenshiTaskUpdate,
+                        title: title,
+                        payload: [
+                            "id": String(task.id),
+                            "title": title,
+                            "notes": notes,
+                            "due_date": day ?? "",
+                            "priority": String(priority),
+                        ]
+                    ))
+                return nil
+            }
             center.enqueueDraft(
                 OfflineDraft(
                     serviceID: "shenshi",
@@ -237,7 +273,21 @@ final class ShenshiModel {
         }
     }
 
-    func delete(_ task: ShenshiTask) async -> String? {
+    func delete(_ task: ShenshiTask, isOffline: Bool = false) async -> String? {
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "shenshi",
+                kind: .shenshiTaskDelete,
+                title: task.title,
+                payload: ["id": String(task.id), "title": task.title]
+            ))
+            if var value = snapshot {
+                value.today.removeAll { $0.id == task.id }
+                value.overdue.removeAll { $0.id == task.id }
+                snapshot = value
+            }
+            return nil
+        }
         do {
             try await client.deleteTask(id: task.id)
             await refresh()

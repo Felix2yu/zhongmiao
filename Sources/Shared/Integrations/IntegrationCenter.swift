@@ -747,7 +747,314 @@ final class IntegrationCenter {
             let bvid = draft.payload["bvid"] ?? ""
             guard !bvid.isEmpty else { throw IntegrationAPIError.notConfigured }
             try await BiliHistoryClient(baseURL: baseURL).deleteHistory(bvids: [bvid])
+
+        case .chuanyanMarkRead:
+            let ids = Self.splitField(draft.payload["ids"])
+            guard !ids.isEmpty else { throw IntegrationAPIError.notConfigured }
+            try await ChuanyanClient(baseURL: baseURL, token: credential(for: "chuanyan")?.bearer)
+                .markRead(ids: ids)
+
+        case .chuanyanDelete:
+            let topic = draft.payload["topic"] ?? ""
+            let id = draft.payload["id"] ?? ""
+            guard !topic.isEmpty, !id.isEmpty else { throw IntegrationAPIError.notConfigured }
+            try await ChuanyanClient(baseURL: baseURL, token: credential(for: "chuanyan")?.bearer)
+                .delete(topic: topic, id: id)
+
+        case .chuanyanPublish:
+            let topic = draft.payload["topic"] ?? ""
+            guard !topic.isEmpty else { throw IntegrationAPIError.notConfigured }
+            let publishDraft = ChuanyanPublishDraft(
+                topic: topic,
+                title: draft.payload["title"] ?? "",
+                message: draft.payload["message"] ?? "",
+                priority: Int(draft.payload["priority"] ?? "") ?? 3,
+                kind: draft.payload["kind"] ?? "event",
+                tags: Self.splitField(draft.payload["tags"]),
+                click: Self.nonEmpty(draft.payload["click"]),
+                idempotencyKey: Self.nonEmpty(draft.payload["idempotency_key"])
+            )
+            try await ChuanyanClient(baseURL: baseURL, token: credential(for: "chuanyan")?.bearer)
+                .publish(publishDraft)
+
+        case .qiansiReminderCreate:
+            let title = draft.payload["title"] ?? ""
+            guard !title.isEmpty else { throw IntegrationAPIError.notConfigured }
+            _ = try await QiansiClient(baseURL: baseURL, token: credential(for: "qiansi")?.bearer)
+                .createReminder(
+                    title: title,
+                    dueAt: draft.payload["due_at"] ?? "",
+                    personID: Self.nonEmpty(draft.payload["person_id"])
+                )
+
+        case .qiansiReminderDelete:
+            let id = draft.payload["id"] ?? ""
+            guard !id.isEmpty else { throw IntegrationAPIError.notConfigured }
+            try await QiansiClient(baseURL: baseURL, token: credential(for: "qiansi")?.bearer)
+                .deleteReminder(id: id)
+
+        case .qiansiReminderDone:
+            let id = draft.payload["id"] ?? ""
+            guard !id.isEmpty else { throw IntegrationAPIError.notConfigured }
+            try await QiansiClient(baseURL: baseURL, token: credential(for: "qiansi")?.bearer)
+                .completeReminder(id: id)
+
+        case .qiansiEventCreate:
+            let title = draft.payload["title"] ?? ""
+            guard !title.isEmpty else { throw IntegrationAPIError.notConfigured }
+            _ = try await QiansiClient(baseURL: baseURL, token: credential(for: "qiansi")?.bearer)
+                .createEvent(
+                    title: title,
+                    date: draft.payload["date"] ?? "",
+                    participantIDs: Self.splitField(draft.payload["participant_ids"]),
+                    location: draft.payload["location"] ?? ""
+                )
+
+        case .qiansiEventUpdate:
+            let id = draft.payload["id"] ?? ""
+            let title = draft.payload["title"] ?? ""
+            guard !id.isEmpty, !title.isEmpty else { throw IntegrationAPIError.notConfigured }
+            _ = try await QiansiClient(baseURL: baseURL, token: credential(for: "qiansi")?.bearer)
+                .updateEvent(
+                    id: id,
+                    title: title,
+                    date: draft.payload["date"] ?? "",
+                    participantIDs: Self.splitField(draft.payload["participant_ids"]),
+                    location: draft.payload["location"] ?? "",
+                    summary: draft.payload["summary"] ?? ""
+                )
+
+        case .qiansiEventArchive:
+            let id = draft.payload["id"] ?? ""
+            guard !id.isEmpty else { throw IntegrationAPIError.notConfigured }
+            try await QiansiClient(baseURL: baseURL, token: credential(for: "qiansi")?.bearer)
+                .archiveEvent(id: id)
+
+        case .qiansiAnniversaryCreate:
+            let title = draft.payload["title"] ?? ""
+            guard !title.isEmpty else { throw IntegrationAPIError.notConfigured }
+            _ = try await QiansiClient(baseURL: baseURL, token: credential(for: "qiansi")?.bearer)
+                .createAnniversary(
+                    title: title,
+                    date: draft.payload["date"] ?? "",
+                    personID: Self.nonEmpty(draft.payload["person_id"]),
+                    isLunar: draft.payload["is_lunar"] == "1",
+                    repeatYearly: draft.payload["repeat_yearly"] == "1",
+                    remindDays: Self.intList(draft.payload["remind_days"])
+                )
+
+        case .qiansiAnniversaryUpdate:
+            let id = draft.payload["id"] ?? ""
+            let title = draft.payload["title"] ?? ""
+            guard !id.isEmpty, !title.isEmpty else { throw IntegrationAPIError.notConfigured }
+            _ = try await QiansiClient(baseURL: baseURL, token: credential(for: "qiansi")?.bearer)
+                .updateAnniversary(
+                    id: id,
+                    title: title,
+                    date: draft.payload["date"] ?? "",
+                    personID: Self.nonEmpty(draft.payload["person_id"]),
+                    isLunar: draft.payload["is_lunar"] == "1",
+                    repeatYearly: draft.payload["repeat_yearly"] == "1",
+                    remindDays: Self.intList(draft.payload["remind_days"])
+                )
+
+        case .qiansiAnniversaryArchive:
+            let id = draft.payload["id"] ?? ""
+            guard !id.isEmpty else { throw IntegrationAPIError.notConfigured }
+            try await QiansiClient(baseURL: baseURL, token: credential(for: "qiansi")?.bearer)
+                .archiveAnniversary(id: id)
+
+        case .qingyeTaskDone:
+            guard let id = Int(draft.payload["task_id"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            _ = try await QingyeClient(baseURL: baseURL).completeTask(
+                id: id,
+                note: draft.payload["note"] ?? ""
+            )
+
+        case .qingyeTaskPostpone:
+            guard let id = Int(draft.payload["task_id"] ?? ""),
+                  let days = Int(draft.payload["days"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            _ = try await QingyeClient(baseURL: baseURL).postponeTask(
+                id: id,
+                days: days,
+                note: draft.payload["note"] ?? ""
+            )
+
+        case .shenshiTaskUpdate:
+            guard let id = Int64(draft.payload["id"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            let token = credential(for: "shenshi")?.bearer ?? ""
+            _ = try await ShenshiClient(baseURL: baseURL, token: token).updateTask(
+                id: id,
+                title: draft.payload["title"] ?? "",
+                notes: draft.payload["notes"] ?? "",
+                dueDate: Self.nonEmpty(draft.payload["due_date"]),
+                priority: Int(draft.payload["priority"] ?? "") ?? 0
+            )
+
+        case .shenshiTaskDelete:
+            guard let id = Int64(draft.payload["id"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            let token = credential(for: "shenshi")?.bearer ?? ""
+            try await ShenshiClient(baseURL: baseURL, token: token).deleteTask(id: id)
+
+        case .shenshiTaskBatch:
+            let ids = Self.int64List(draft.payload["ids"])
+            let action = draft.payload["action"] ?? ""
+            guard !ids.isEmpty, !action.isEmpty else { throw IntegrationAPIError.notConfigured }
+            let token = credential(for: "shenshi")?.bearer ?? ""
+            _ = try await ShenshiClient(baseURL: baseURL, token: token).batchTasks(ids: ids, action: action)
+
+        case .biliHistoryRemark:
+            let bvid = draft.payload["bvid"] ?? ""
+            guard !bvid.isEmpty, let viewAt = Int64(draft.payload["view_at"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            try await BiliHistoryClient(baseURL: baseURL).updateRemark(
+                bvid: bvid,
+                viewAt: viewAt,
+                remark: draft.payload["remark"] ?? ""
+            )
+
+        case .qbhiveAction:
+            let hash = draft.payload["hash"] ?? ""
+            let action = draft.payload["action"] ?? ""
+            guard !hash.isEmpty, !action.isEmpty else { throw IntegrationAPIError.notConfigured }
+            try await QbhiveClient(baseURL: baseURL, token: credential(for: "qbhive")?.bearer ?? "")
+                .perform(action, hash: hash)
+
+        case .qbhiveUploadLimit:
+            let hash = draft.payload["hash"] ?? ""
+            guard !hash.isEmpty, let kb = Int(draft.payload["kb"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            try await QbhiveClient(baseURL: baseURL, token: credential(for: "qbhive")?.bearer ?? "")
+                .setUploadLimit(hash: hash, kb: kb)
+
+        case .qbhiveDeleteTorrent:
+            let hash = draft.payload["hash"] ?? ""
+            guard !hash.isEmpty else { throw IntegrationAPIError.notConfigured }
+            try await QbhiveClient(baseURL: baseURL, token: credential(for: "qbhive")?.bearer ?? "")
+                .deleteTorrent(hash: hash, deleteFiles: draft.payload["delete_files"] == "1")
+
+        case .qbhiveLimiter:
+            guard let text = draft.payload["config"],
+                  let data = text.data(using: .utf8),
+                  let config = try? JSONDecoder().decode(QbhiveLimiterConfig.self, from: data) else {
+                throw IntegrationAPIError.notConfigured
+            }
+            try await QbhiveClient(baseURL: baseURL, token: credential(for: "qbhive")?.bearer ?? "")
+                .saveLimiterConfig(config)
+
+        case .chaxinSetMonitored:
+            guard let id = Int64(draft.payload["id"] ?? "") else { throw IntegrationAPIError.notConfigured }
+            try await ChaxinClient(baseURL: baseURL).setMonitored(
+                id: id,
+                monitored: draft.payload["monitored"] == "1"
+            )
+
+        case .chaxinDeleteRepo:
+            guard let id = Int64(draft.payload["id"] ?? "") else { throw IntegrationAPIError.notConfigured }
+            try await ChaxinClient(baseURL: baseURL).deleteRepo(id: id)
+
+        case .chaxinRetryNotification:
+            guard let id = Int64(draft.payload["id"] ?? "") else { throw IntegrationAPIError.notConfigured }
+            try await ChaxinClient(baseURL: baseURL).retryNotification(id: id)
+
+        case .yuexiRecordUpdate:
+            guard let id = Int64(draft.payload["id"] ?? "") else { throw IntegrationAPIError.notConfigured }
+            guard let cookie = credential(for: "yuexi")?.cookieHeader, !cookie.isEmpty else {
+                throw IntegrationAPIError.unauthorized
+            }
+            try await YuexiClient(baseURL: baseURL, cookie: cookie).updateRecord(
+                id: id,
+                startDate: draft.payload["start_date"] ?? "",
+                endDate: Self.nonEmpty(draft.payload["end_date"]),
+                note: draft.payload["note"] ?? ""
+            )
+
+        case .yuexiRecordDelete:
+            guard let id = Int64(draft.payload["id"] ?? "") else { throw IntegrationAPIError.notConfigured }
+            guard let cookie = credential(for: "yuexi")?.cookieHeader, !cookie.isEmpty else {
+                throw IntegrationAPIError.unauthorized
+            }
+            try await YuexiClient(baseURL: baseURL, cookie: cookie).deleteRecord(id: id)
+
+        case .yuexiDailyLogSave:
+            guard let personID = Int64(draft.payload["person_id"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            guard let cookie = credential(for: "yuexi")?.cookieHeader, !cookie.isEmpty else {
+                throw IntegrationAPIError.unauthorized
+            }
+            try await YuexiClient(baseURL: baseURL, cookie: cookie).saveDailyLog(
+                personID: personID,
+                date: draft.payload["date"] ?? "",
+                flowLevel: Int(draft.payload["flow_level"] ?? ""),
+                symptoms: draft.payload["symptoms"] ?? "",
+                note: draft.payload["note"] ?? "",
+                weight: Double(draft.payload["weight"] ?? ""),
+                temperature: Double(draft.payload["temperature"] ?? "")
+            )
+
+        case .yuexiDailyLogDelete:
+            guard let personID = Int64(draft.payload["person_id"] ?? "") else {
+                throw IntegrationAPIError.notConfigured
+            }
+            guard let cookie = credential(for: "yuexi")?.cookieHeader, !cookie.isEmpty else {
+                throw IntegrationAPIError.unauthorized
+            }
+            try await YuexiClient(baseURL: baseURL, cookie: cookie).deleteDailyLog(
+                personID: personID,
+                date: draft.payload["date"] ?? ""
+            )
+
+        case .feixiPause, .feixiResume:
+            let uuid = draft.payload["uuid"] ?? ""
+            guard !uuid.isEmpty else { throw IntegrationAPIError.notConfigured }
+            let client = FeixiClient(baseURL: baseURL, token: credential(for: "feixi")?.bearer)
+            if draft.kind == .feixiPause {
+                _ = try await client.pause(uuid: uuid)
+            } else {
+                _ = try await client.resume(uuid: uuid)
+            }
+
+        case .siwuRunSource:
+            guard let id = Int64(draft.payload["id"] ?? "") else { throw IntegrationAPIError.notConfigured }
+            _ = try await SiwuClient(baseURL: baseURL, cookie: credential(for: "siwu")?.cookieHeader)
+                .runSource(id: id)
+
+        case .siwuDeleteEntry:
+            guard let id = Int64(draft.payload["id"] ?? "") else { throw IntegrationAPIError.notConfigured }
+            try await SiwuClient(baseURL: baseURL, cookie: credential(for: "siwu")?.cookieHeader)
+                .deleteEntry(id: id)
         }
+    }
+
+    private static func splitField(_ value: String?) -> [String] {
+        guard let value, !value.isEmpty else { return [] }
+        return value.split(separator: "\u{1F}").map(String.init)
+    }
+
+    private static func intList(_ value: String?) -> [Int] {
+        guard let value, !value.isEmpty else { return [] }
+        return value.split(separator: ",").compactMap { Int($0) }
+    }
+
+    private static func int64List(_ value: String?) -> [Int64] {
+        guard let value, !value.isEmpty else { return [] }
+        return value.split(separator: ",").compactMap { Int64($0) }
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        return value
     }
 }
 

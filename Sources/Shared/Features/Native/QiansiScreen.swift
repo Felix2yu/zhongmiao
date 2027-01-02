@@ -95,6 +95,19 @@ struct QiansiScreen: View {
                     }
                 }
 
+                if !store.center.drafts(for: "qiansi").isEmpty {
+                    Section {
+                        IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "qiansi")) {
+                            Task {
+                                await store.center.flushOfflineDrafts()
+                                await store.refresh()
+                            }
+                        }
+                    } footer: {
+                        Text("离线期间的提醒、纪念日、约会与编辑先存在本机，联网后自动提交。")
+                    }
+                }
+
                 Section {
                     filterChips
                         .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
@@ -226,7 +239,7 @@ struct QiansiScreen: View {
         ) {
             Button("删除", role: .destructive) {
                 guard let target = reminderDeleteTarget else { return }
-                Task { _ = await store.deleteReminder(id: target.id) }
+                Task { _ = await store.deleteReminder(id: target.id, isOffline: !model.network.isOnline) }
                 reminderDeleteTarget = nil
             }
             Button("取消", role: .cancel) { reminderDeleteTarget = nil }
@@ -245,9 +258,9 @@ struct QiansiScreen: View {
                 guard let target = archiveTarget else { return }
                 Task {
                     if target.kind == .anniversary {
-                        _ = await store.archiveAnniversary(id: target.rawID)
+                        _ = await store.archiveAnniversary(id: target.rawID, isOffline: !model.network.isOnline)
                     } else {
-                        _ = await store.archiveEvent(id: target.rawID)
+                        _ = await store.archiveEvent(id: target.rawID, isOffline: !model.network.isOnline)
                     }
                     archiveTarget = nil
                 }
@@ -377,7 +390,7 @@ struct QiansiScreen: View {
                             },
                             onComplete: {
                                 guard let reminderID = item.reminderID else { return }
-                                Task { await store.complete(reminderID: reminderID) }
+                                Task { await store.complete(reminderID: reminderID, isOffline: !model.network.isOnline) }
                             },
                             onEdit: item.kind == .reminder
                                 ? nil
@@ -858,6 +871,7 @@ private struct QiansiPersonRow: View {
 private struct QiansiAnniversarySheet: View {
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
     let store: QiansiModel
 
     @State private var title = ""
@@ -950,7 +964,8 @@ private struct QiansiAnniversarySheet: View {
             personID: personID,
             isLunar: isLunar,
             repeatYearly: repeatYearly,
-            remindDays: remindDays.sorted()
+            remindDays: remindDays.sorted(),
+            isOffline: !model.network.isOnline
         )
         isSaving = false
         if ok {
@@ -991,6 +1006,7 @@ struct QiansiArchiveTarget: Identifiable {
 private struct QiansiEditAnniversarySheet: View {
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
 
     let store: QiansiModel
     let original: QiansiAnniversary
@@ -1102,7 +1118,8 @@ private struct QiansiEditAnniversarySheet: View {
             personID: personID,
             isLunar: isLunar,
             repeatYearly: repeatYearly,
-            remindDays: remindDays.sorted()
+            remindDays: remindDays.sorted(),
+            isOffline: !model.network.isOnline
         )
         isSaving = false
         if ok {
@@ -1115,6 +1132,7 @@ private struct QiansiEditAnniversarySheet: View {
 
 private struct QiansiEventSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
     let store: QiansiModel
 
     @State private var title = ""
@@ -1199,7 +1217,8 @@ private struct QiansiEventSheet: View {
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             date: date,
             participantIDs: Array(selected),
-            location: location.trimmingCharacters(in: .whitespacesAndNewlines)
+            location: location.trimmingCharacters(in: .whitespacesAndNewlines),
+            isOffline: !model.network.isOnline
         )
         isSaving = false
         if ok {
@@ -1216,6 +1235,7 @@ private struct QiansiEventSheet: View {
 private struct QiansiEventEditSheet: View {
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
 
     let store: QiansiModel
     let original: QiansiEvent
@@ -1318,7 +1338,8 @@ private struct QiansiEventEditSheet: View {
             date: date,
             participantIDs: Array(selected),
             location: location.trimmingCharacters(in: .whitespacesAndNewlines),
-            summary: trimmedSummary
+            summary: trimmedSummary,
+            isOffline: !model.network.isOnline
         )
         isSaving = false
         if ok {
@@ -1334,6 +1355,7 @@ private struct QiansiEventEditSheet: View {
 private struct QiansiPersonEditorSheet: View {
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
 
     let store: QiansiModel
     let original: QiansiPerson
@@ -1458,7 +1480,7 @@ private struct QiansiPersonEditorSheet: View {
         updated.birthday = hasBirthday ? Self.dayString(birthday) : ""
         updated.birthdayIsLunar = hasBirthday && birthdayIsLunar
 
-        if let message = await store.updatePerson(updated) {
+        if let message = await store.updatePerson(updated, isOffline: !model.network.isOnline) {
             error = message
         } else {
             dismiss()
@@ -1940,7 +1962,8 @@ private struct QiansiReminderSheet: View {
         let ok = await store.createReminder(
             title: title,
             dueAt: dueDate,
-            personID: personID.isEmpty ? nil : personID
+            personID: personID.isEmpty ? nil : personID,
+            isOffline: !model.network.isOnline
         )
         isSaving = false
         if ok {

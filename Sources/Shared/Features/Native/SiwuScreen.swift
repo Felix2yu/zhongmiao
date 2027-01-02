@@ -66,6 +66,19 @@ struct SiwuScreen: View {
                 }
             }
 
+            if !store.center.drafts(for: "siwu").isEmpty {
+                Section {
+                    IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "siwu")) {
+                        Task {
+                            await store.center.flushOfflineDrafts()
+                            await store.refresh()
+                        }
+                    }
+                } footer: {
+                    Text("离线期间的运行与删除先存在本机，联网后自动提交。")
+                }
+            }
+
             sourcesSection
             runsSection
             notificationsSection
@@ -701,6 +714,16 @@ private struct SiwuSourceDetailScreen: View {
 
     private func runSource(_ source: SiwuSource) async {
         guard !isRunning else { return }
+        if !model.network.isOnline {
+            store.center.enqueueDraft(OfflineDraft(
+                serviceID: "siwu",
+                kind: .siwuRunSource,
+                title: "运行监控源：\(source.name)",
+                payload: ["id": String(source.id)]
+            ))
+            actionNote = "已离线保存，联网后自动运行"
+            return
+        }
         isRunning = true
         actionError = nil
         actionNote = nil
@@ -723,6 +746,18 @@ private struct SiwuSourceDetailScreen: View {
     private func deleteEntry(_ entry: SiwuEntry) async {
         actionError = nil
         actionNote = nil
+        if !model.network.isOnline {
+            store.center.enqueueDraft(OfflineDraft(
+                serviceID: "siwu",
+                kind: .siwuDeleteEntry,
+                title: "删除条目：\(entry.title)",
+                payload: ["id": String(entry.id)]
+            ))
+            entries.removeAll { $0.id == entry.id }
+            total = max(total - 1, 0)
+            actionNote = "已离线保存，联网后删除条目「\(entry.title)」"
+            return
+        }
         do {
             try await client.deleteEntry(id: entry.id)
             entries.removeAll { $0.id == entry.id }

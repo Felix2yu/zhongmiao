@@ -187,20 +187,35 @@ final class QiansiModel {
         }
     }
 
-    func createReminder(title: String, dueAt: Date, personID: String?) async -> Bool {
+    func createReminder(
+        title: String,
+        dueAt: Date,
+        personID: String?,
+        isOffline: Bool = false
+    ) async -> Bool {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             error = "提醒标题不能为空"
             return false
         }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        let dueText = formatter.string(from: dueAt)
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qiansi",
+                kind: .qiansiReminderCreate,
+                title: "提醒：\(trimmed)",
+                payload: ["title": trimmed, "due_at": dueText, "person_id": personID ?? ""]
+            ))
+            return true
+        }
         do {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = .current
-            formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
             _ = try await client.createReminder(
                 title: trimmed,
-                dueAt: formatter.string(from: dueAt),
+                dueAt: dueText,
                 personID: personID
             )
             await refresh()
@@ -213,7 +228,23 @@ final class QiansiModel {
     }
 
     /// 删除自定义提醒。派生提醒（纪念日/承诺/联系节奏）后端不允许删除。
-    func deleteReminder(id: String) async -> Bool {
+    func deleteReminder(id: String, isOffline: Bool = false) async -> Bool {
+        if isOffline {
+            let title = snapshot?.reminders.first { $0.id == id }?.title ?? "提醒"
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qiansi",
+                kind: .qiansiReminderDelete,
+                title: "删除提醒：\(title)",
+                payload: ["id": id]
+            ))
+            if var value = snapshot {
+                value.reminders.removeAll { $0.id == id }
+                snapshot = value
+                await center.cache.save(value, serviceID: "qiansi")
+            }
+            await rescheduleReminders()
+            return true
+        }
         do {
             try await client.deleteReminder(id: id)
             if var value = snapshot {
@@ -232,7 +263,23 @@ final class QiansiModel {
 
     // MARK: - 写操作
 
-    func complete(reminderID: String) async {
+    func complete(reminderID: String, isOffline: Bool = false) async {
+        if isOffline {
+            let title = snapshot?.reminders.first { $0.id == reminderID }?.title ?? "提醒"
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qiansi",
+                kind: .qiansiReminderDone,
+                title: "完成提醒：\(title)",
+                payload: ["id": reminderID]
+            ))
+            if var value = snapshot {
+                value.reminders.removeAll { $0.id == reminderID }
+                snapshot = value
+                await center.cache.save(value, serviceID: "qiansi")
+            }
+            await rescheduleReminders()
+            return
+        }
         do {
             try await client.completeReminder(id: reminderID)
             if var value = snapshot {
@@ -253,12 +300,31 @@ final class QiansiModel {
         personID: String?,
         isLunar: Bool,
         repeatYearly: Bool,
-        remindDays: [Int]
+        remindDays: [Int],
+        isOffline: Bool = false
     ) async -> Bool {
+        let day = QiansiLocalDate.dayString(date)
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qiansi",
+                kind: .qiansiAnniversaryCreate,
+                title: "纪念日：\(title)",
+                payload: Self.anniversaryPayload(
+                    id: nil,
+                    title: title,
+                    date: day,
+                    personID: personID,
+                    isLunar: isLunar,
+                    repeatYearly: repeatYearly,
+                    remindDays: remindDays
+                )
+            ))
+            return true
+        }
         do {
             _ = try await client.createAnniversary(
                 title: title,
-                date: QiansiLocalDate.dayString(date),
+                date: day,
                 personID: personID,
                 isLunar: isLunar,
                 repeatYearly: repeatYearly,
@@ -281,13 +347,32 @@ final class QiansiModel {
         personID: String?,
         isLunar: Bool,
         repeatYearly: Bool,
-        remindDays: [Int]
+        remindDays: [Int],
+        isOffline: Bool = false
     ) async -> Bool {
+        let day = QiansiLocalDate.dayString(date)
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qiansi",
+                kind: .qiansiAnniversaryUpdate,
+                title: "修改纪念日：\(title)",
+                payload: Self.anniversaryPayload(
+                    id: original.id,
+                    title: title,
+                    date: day,
+                    personID: personID,
+                    isLunar: isLunar,
+                    repeatYearly: repeatYearly,
+                    remindDays: remindDays
+                )
+            ))
+            return true
+        }
         do {
             _ = try await client.updateAnniversary(
                 id: original.id,
                 title: title,
-                date: QiansiLocalDate.dayString(date),
+                date: day,
                 personID: personID,
                 isLunar: isLunar,
                 repeatYearly: repeatYearly,
@@ -303,7 +388,23 @@ final class QiansiModel {
     }
 
     /// 归档纪念日。
-    func archiveAnniversary(id: String) async -> Bool {
+    func archiveAnniversary(id: String, isOffline: Bool = false) async -> Bool {
+        if isOffline {
+            let title = anniversary(id: id)?.title ?? "纪念日"
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qiansi",
+                kind: .qiansiAnniversaryArchive,
+                title: "归档纪念日：\(title)",
+                payload: ["id": id]
+            ))
+            if var value = snapshot {
+                value.anniversaries.removeAll { $0.id == id }
+                snapshot = value
+                await center.cache.save(value, serviceID: "qiansi")
+            }
+            await rescheduleReminders()
+            return true
+        }
         do {
             try await client.archiveAnniversary(id: id)
             await refresh()
@@ -316,7 +417,23 @@ final class QiansiModel {
     }
 
     /// 归档约会。
-    func archiveEvent(id: String) async -> Bool {
+    func archiveEvent(id: String, isOffline: Bool = false) async -> Bool {
+        if isOffline {
+            let title = event(id: id)?.title ?? "约会"
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qiansi",
+                kind: .qiansiEventArchive,
+                title: "归档约会：\(title)",
+                payload: ["id": id]
+            ))
+            if var value = snapshot {
+                value.events.removeAll { $0.id == id }
+                snapshot = value
+                await center.cache.save(value, serviceID: "qiansi")
+            }
+            await rescheduleReminders()
+            return true
+        }
         do {
             try await client.archiveEvent(id: id)
             await refresh()
@@ -345,13 +462,32 @@ final class QiansiModel {
         date: Date,
         participantIDs: [String],
         location: String,
-        summary: String
+        summary: String,
+        isOffline: Bool = false
     ) async -> Bool {
+        let day = QiansiLocalDate.dayString(date)
+        if isOffline {
+            var payload = Self.eventPayload(
+                title: title,
+                date: day,
+                participantIDs: participantIDs,
+                location: location
+            )
+            payload["id"] = original.id
+            payload["summary"] = summary
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qiansi",
+                kind: .qiansiEventUpdate,
+                title: "修改约会：\(title)",
+                payload: payload
+            ))
+            return true
+        }
         do {
             _ = try await client.updateEvent(
                 id: original.id,
                 title: title,
-                date: QiansiLocalDate.dayString(date),
+                date: day,
                 participantIDs: participantIDs,
                 location: location,
                 summary: summary
@@ -366,7 +502,8 @@ final class QiansiModel {
     }
 
     /// 编辑联系人。成功返回 nil，失败返回错误文案。
-    func updatePerson(_ person: QiansiPerson) async -> String? {
+    func updatePerson(_ person: QiansiPerson, isOffline: Bool = false) async -> String? {
+        if isOffline { return "编辑联系人需要联网，联网后再试。" }
         do {
             _ = try await client.updatePerson(person)
             await refresh()
@@ -383,12 +520,28 @@ final class QiansiModel {
         title: String,
         date: Date,
         participantIDs: [String],
-        location: String
+        location: String,
+        isOffline: Bool = false
     ) async -> Bool {
+        let day = QiansiLocalDate.dayString(date)
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qiansi",
+                kind: .qiansiEventCreate,
+                title: "约会：\(title)",
+                payload: Self.eventPayload(
+                    title: title,
+                    date: day,
+                    participantIDs: participantIDs,
+                    location: location
+                )
+            ))
+            return true
+        }
         do {
             _ = try await client.createEvent(
                 title: title,
-                date: QiansiLocalDate.dayString(date),
+                date: day,
                 participantIDs: participantIDs,
                 location: location
             )
@@ -399,6 +552,41 @@ final class QiansiModel {
             center.reportError(error, for: "qiansi")
             return false
         }
+    }
+
+    private static func anniversaryPayload(
+        id: String?,
+        title: String,
+        date: String,
+        personID: String?,
+        isLunar: Bool,
+        repeatYearly: Bool,
+        remindDays: [Int]
+    ) -> [String: String] {
+        var payload = [
+            "title": title,
+            "date": date,
+            "person_id": personID ?? "",
+            "is_lunar": isLunar ? "1" : "0",
+            "repeat_yearly": repeatYearly ? "1" : "0",
+            "remind_days": remindDays.sorted().map(String.init).joined(separator: ","),
+        ]
+        if let id { payload["id"] = id }
+        return payload
+    }
+
+    private static func eventPayload(
+        title: String,
+        date: String,
+        participantIDs: [String],
+        location: String
+    ) -> [String: String] {
+        [
+            "title": title,
+            "date": date,
+            "participant_ids": participantIDs.joined(separator: "\u{1F}"),
+            "location": location,
+        ]
     }
 
     // MARK: - 派生数据

@@ -85,7 +85,7 @@ struct QbhiveScreen: View {
                         }
                     }
                 } footer: {
-                    Text("离线期间添加的下载先存在本机，联网后自动提交。")
+                    Text("离线期间的添加、暂停/继续、限速与删除先存在本机，联网后自动提交。")
                 }
             }
 
@@ -405,11 +405,19 @@ struct QbhiveScreen: View {
                     .controlSize(.small)
                     Menu("限速") {
                         Button("不限速") {
-                            Task { await store.setUploadLimit(0, on: torrent) }
+                            Task {
+                                await store.setUploadLimit(0, on: torrent, isOffline: !model.network.isOnline)
+                            }
                         }
                         ForEach([128, 512, 1024, 2048, 5120], id: \.self) { kb in
                             Button("上传 \(kb) KB/s") {
-                                Task { await store.setUploadLimit(kb, on: torrent) }
+                                Task {
+                                    await store.setUploadLimit(
+                                        kb,
+                                        on: torrent,
+                                        isOffline: !model.network.isOnline
+                                    )
+                                }
                             }
                         }
                     }
@@ -423,7 +431,7 @@ struct QbhiveScreen: View {
 
     private func actionButton(_ title: String, action: String, torrent: QbhiveTorrent) -> some View {
         Button(title) {
-            Task { await store.perform(action, on: torrent) }
+            Task { await store.perform(action, on: torrent, isOffline: !model.network.isOnline) }
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
@@ -533,6 +541,7 @@ private struct QbhiveAddTorrentSheet: View {
 private struct QbhiveTorrentDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
 
     let torrent: QbhiveTorrent
     let baseURL: URL
@@ -719,6 +728,17 @@ private struct QbhiveTorrentDetailView: View {
     }
 
     private func delete() async {
+        if !model.network.isOnline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qbhive",
+                kind: .qbhiveDeleteTorrent,
+                title: "删除下载：\(torrent.name)",
+                payload: ["hash": torrent.hash, "delete_files": deleteFiles ? "1" : "0"]
+            ))
+            onDeleted()
+            if showsDismiss { dismiss() }
+            return
+        }
         isDeleting = true
         deleteError = nil
         defer { isDeleting = false }
@@ -766,7 +786,17 @@ private struct QbhiveTorrentDetailView: View {
 
     private func saveLimit(kb override: Int? = nil) async {
         guard !isSavingLimit else { return }
-        let kb = override ?? Int(limitText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let kb = max(0, override ?? Int(limitText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+        if !model.network.isOnline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qbhive",
+                kind: .qbhiveUploadLimit,
+                title: "上传限速 \(kb == 0 ? "不限" : "\(kb) KB/s")：\(torrent.name)",
+                payload: ["hash": torrent.hash, "kb": String(kb)]
+            ))
+            limitText = String(kb)
+            return
+        }
         isSavingLimit = true
         limitError = nil
         defer { isSavingLimit = false }
@@ -782,6 +812,8 @@ private struct QbhiveTorrentDetailView: View {
 // MARK: - 全局限速
 
 private struct QbhiveLimiterView: View {
+
+    @Environment(AppModel.self) private var model
 
     let store: QbhiveModel
 
@@ -925,7 +957,7 @@ private struct QbhiveLimiterView: View {
                 return copy
             }
         )
-        if let error = await store.saveLimiter(config) {
+        if let error = await store.saveLimiter(config, isOffline: !model.network.isOnline) {
             message = error
             messageIsError = true
         } else {

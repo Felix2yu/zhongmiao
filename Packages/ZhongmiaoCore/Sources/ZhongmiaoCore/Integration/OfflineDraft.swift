@@ -13,6 +13,39 @@ public enum OfflineDraftKind: String, Codable, Sendable, CaseIterable {
     case qbhiveAddTorrent
     case yuexiRecord
     case biliHistoryDelete
+    case chuanyanMarkRead
+    case chuanyanDelete
+    case chuanyanPublish
+    case qiansiReminderCreate
+    case qiansiReminderDelete
+    case qiansiReminderDone
+    case qiansiEventCreate
+    case qiansiEventUpdate
+    case qiansiEventArchive
+    case qiansiAnniversaryCreate
+    case qiansiAnniversaryUpdate
+    case qiansiAnniversaryArchive
+    case qingyeTaskDone
+    case qingyeTaskPostpone
+    case shenshiTaskUpdate
+    case shenshiTaskDelete
+    case shenshiTaskBatch
+    case biliHistoryRemark
+    case qbhiveAction
+    case qbhiveUploadLimit
+    case qbhiveDeleteTorrent
+    case qbhiveLimiter
+    case chaxinSetMonitored
+    case chaxinDeleteRepo
+    case chaxinRetryNotification
+    case yuexiRecordUpdate
+    case yuexiRecordDelete
+    case yuexiDailyLogSave
+    case yuexiDailyLogDelete
+    case feixiPause
+    case feixiResume
+    case siwuRunSource
+    case siwuDeleteEntry
 
     public var title: String {
         switch self {
@@ -27,6 +60,39 @@ public enum OfflineDraftKind: String, Codable, Sendable, CaseIterable {
         case .qbhiveAddTorrent: "下载"
         case .yuexiRecord: "经期记录"
         case .biliHistoryDelete: "观看记录"
+        case .chuanyanMarkRead: "标记已读"
+        case .chuanyanDelete: "删除消息"
+        case .chuanyanPublish: "发布消息"
+        case .qiansiReminderCreate: "提醒"
+        case .qiansiReminderDelete: "删除提醒"
+        case .qiansiReminderDone: "完成提醒"
+        case .qiansiEventCreate: "约会"
+        case .qiansiEventUpdate: "修改约会"
+        case .qiansiEventArchive: "归档约会"
+        case .qiansiAnniversaryCreate: "纪念日"
+        case .qiansiAnniversaryUpdate: "修改纪念日"
+        case .qiansiAnniversaryArchive: "归档纪念日"
+        case .qingyeTaskDone: "完成任务"
+        case .qingyeTaskPostpone: "推迟任务"
+        case .shenshiTaskUpdate: "编辑任务"
+        case .shenshiTaskDelete: "删除任务"
+        case .shenshiTaskBatch: "批量操作"
+        case .biliHistoryRemark: "观看记录备注"
+        case .qbhiveAction: "下载操作"
+        case .qbhiveUploadLimit: "上传限速"
+        case .qbhiveDeleteTorrent: "删除下载"
+        case .qbhiveLimiter: "全局限速"
+        case .chaxinSetMonitored: "仓库监控"
+        case .chaxinDeleteRepo: "删除仓库"
+        case .chaxinRetryNotification: "重发通知"
+        case .yuexiRecordUpdate: "修改经期记录"
+        case .yuexiRecordDelete: "删除经期记录"
+        case .yuexiDailyLogSave: "每日记录"
+        case .yuexiDailyLogDelete: "删除每日记录"
+        case .feixiPause: "暂停监控"
+        case .feixiResume: "恢复监控"
+        case .siwuRunSource: "运行监控源"
+        case .siwuDeleteEntry: "删除条目"
         }
     }
 }

@@ -208,8 +208,18 @@ final class QingyeModel {
         }
     }
 
-    func complete(_ task: QingyeTask, note: String) async {
+    func complete(_ task: QingyeTask, note: String, isOffline: Bool = false) async {
         guard !busyTaskIDs.contains(task.id) else { return }
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qingye",
+                kind: .qingyeTaskDone,
+                title: "完成任务：\(task.title)",
+                payload: ["task_id": String(task.id), "note": note]
+            ))
+            expandedTaskID = nil
+            return
+        }
         busyTaskIDs.insert(task.id)
         do {
             _ = try await client.completeTask(id: task.id, note: note)
@@ -222,8 +232,18 @@ final class QingyeModel {
         busyTaskIDs.remove(task.id)
     }
 
-    func postpone(_ task: QingyeTask, days: Int, note: String) async {
+    func postpone(_ task: QingyeTask, days: Int, note: String, isOffline: Bool = false) async {
         guard !busyTaskIDs.contains(task.id) else { return }
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "qingye",
+                kind: .qingyeTaskPostpone,
+                title: "推迟任务：\(task.title)",
+                payload: ["task_id": String(task.id), "days": String(days), "note": note]
+            ))
+            expandedTaskID = nil
+            return
+        }
         busyTaskIDs.insert(task.id)
         do {
             _ = try await client.postponeTask(id: task.id, days: days, note: note)

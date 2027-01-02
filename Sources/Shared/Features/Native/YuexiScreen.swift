@@ -180,7 +180,7 @@ struct YuexiScreen: View {
                         }
                     }
                 } footer: {
-                    Text("离线期间记录的经期先存在本机，联网后自动同步。")
+                    Text("离线期间的经期记录、修改与每日记录先存在本机，联网后自动同步。")
                 }
             }
 
@@ -520,6 +520,31 @@ struct YuexiScreen: View {
     }
 
     private func updateRecord(_ record: YuexiRecord, start: Date, end: Date?, note: String) async -> String? {
+        let startDate = Self.dayString(start)
+        let endDateString = end.map(Self.dayString)
+        if !model.network.isOnline {
+            if var records = monthRecords, let index = records.records.firstIndex(where: { $0.id == record.id }) {
+                records.records[index].startDate = startDate
+                records.records[index].endDate = endDateString
+                records.records[index].effectiveEndDate = endDateString
+                records.records[index].note = note
+                monthRecords = records
+            }
+            store.center.enqueueDraft(OfflineDraft(
+                serviceID: "yuexi",
+                kind: .yuexiRecordUpdate,
+                title: "修改经期记录：\(startDate)",
+                payload: [
+                    "id": String(record.id),
+                    "start_date": startDate,
+                    "end_date": endDateString ?? "",
+                    "note": note,
+                ]
+            ))
+            actionError = nil
+            selectedRecord = nil
+            return nil
+        }
         guard let cookie = await authorizedCookie() else {
             actionError = credentialError
             return credentialError
@@ -527,8 +552,8 @@ struct YuexiScreen: View {
         do {
             try await YuexiClient(baseURL: baseURL, cookie: cookie).updateRecord(
                 id: record.id,
-                startDate: Self.dayString(start),
-                endDate: end.map(Self.dayString),
+                startDate: startDate,
+                endDate: endDateString,
                 note: note
             )
             selectedRecord = nil
@@ -543,6 +568,21 @@ struct YuexiScreen: View {
     }
 
     private func deleteRecord(_ record: YuexiRecord) async -> String? {
+        if !model.network.isOnline {
+            if var records = monthRecords {
+                records.records.removeAll { $0.id == record.id }
+                monthRecords = records
+            }
+            store.center.enqueueDraft(OfflineDraft(
+                serviceID: "yuexi",
+                kind: .yuexiRecordDelete,
+                title: "删除经期记录：\(record.startDate)",
+                payload: ["id": String(record.id)]
+            ))
+            actionError = nil
+            selectedRecord = nil
+            return nil
+        }
         guard let cookie = await authorizedCookie() else {
             actionError = credentialError
             return credentialError
@@ -947,6 +987,7 @@ private struct YuexiDailyLogView: View {
 private struct YuexiDailyLogEditorSheet: View {
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
 
     let personID: Int64
     let baseURL: URL
@@ -1056,6 +1097,31 @@ private struct YuexiDailyLogEditorSheet: View {
         isSaving = true
         error = nil
         defer { isSaving = false }
+        let day = Self.dayString(date)
+        let flowValue = flowLevel == 0 ? nil : flowLevel
+        let symptomsValue = symptoms.trimmingCharacters(in: .whitespacesAndNewlines)
+        let noteValue = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let weightValue = Double(weightText.replacingOccurrences(of: ",", with: "."))
+        let temperatureValue = Double(temperatureText.replacingOccurrences(of: ",", with: "."))
+        if !model.network.isOnline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "yuexi",
+                kind: .yuexiDailyLogSave,
+                title: "保存每日记录：\(day)",
+                payload: [
+                    "person_id": String(personID),
+                    "date": day,
+                    "flow_level": flowValue.map(String.init) ?? "",
+                    "symptoms": symptomsValue,
+                    "note": noteValue,
+                    "weight": weightValue.map { String($0) } ?? "",
+                    "temperature": temperatureValue.map { String($0) } ?? "",
+                ]
+            ))
+            await onSaved()
+            dismiss()
+            return
+        }
         do {
             guard let cookie = await cookie() else {
                 error = "月汐登录已失效，请重新验证。"
@@ -1063,12 +1129,12 @@ private struct YuexiDailyLogEditorSheet: View {
             }
             try await YuexiClient(baseURL: baseURL, cookie: cookie).saveDailyLog(
                 personID: personID,
-                date: Self.dayString(date),
-                flowLevel: flowLevel == 0 ? nil : flowLevel,
-                symptoms: symptoms.trimmingCharacters(in: .whitespacesAndNewlines),
-                note: note.trimmingCharacters(in: .whitespacesAndNewlines),
-                weight: Double(weightText.replacingOccurrences(of: ",", with: ".")),
-                temperature: Double(temperatureText.replacingOccurrences(of: ",", with: "."))
+                date: day,
+                flowLevel: flowValue,
+                symptoms: symptomsValue,
+                note: noteValue,
+                weight: weightValue,
+                temperature: temperatureValue
             )
             await onSaved()
             dismiss()
@@ -1079,6 +1145,18 @@ private struct YuexiDailyLogEditorSheet: View {
 
     private func delete() async {
         guard !isSaving else { return }
+        let day = Self.dayString(date)
+        if !model.network.isOnline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "yuexi",
+                kind: .yuexiDailyLogDelete,
+                title: "删除每日记录：\(day)",
+                payload: ["person_id": String(personID), "date": day]
+            ))
+            await onSaved()
+            dismiss()
+            return
+        }
         isSaving = true
         error = nil
         defer { isSaving = false }
@@ -1089,7 +1167,7 @@ private struct YuexiDailyLogEditorSheet: View {
             }
             try await YuexiClient(baseURL: baseURL, cookie: cookie).deleteDailyLog(
                 personID: personID,
-                date: Self.dayString(date)
+                date: day
             )
             await onSaved()
             dismiss()

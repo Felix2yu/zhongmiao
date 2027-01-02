@@ -319,9 +319,21 @@ final class ChuanyanModel {
     }
 
     /// 把选中的消息标记为已读。只更新已读状态，不删除消息。
-    func markReadSelected() async {
+    func markReadSelected(isOffline: Bool = false) async {
         guard !selectedIDs.isEmpty else { return }
         let ids = Array(selectedIDs)
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "chuanyan",
+                kind: .chuanyanMarkRead,
+                title: "标记已读 \(ids.count) 条消息",
+                payload: ["ids": ids.joined(separator: "\u{1F}")]
+            ))
+            markLocallyRead(selectedIDs)
+            selectedIDs.removeAll()
+            await saveCache()
+            return
+        }
         isBatchBusy = true
         defer { isBatchBusy = false }
         do {
@@ -335,9 +347,26 @@ final class ChuanyanModel {
         }
     }
 
-    func deleteSelected() async {
+    func deleteSelected(isOffline: Bool = false) async {
         guard !selectedIDs.isEmpty, let topic = selectedTopic else { return }
         let targets = visibleMessages.filter { selectedIDs.contains($0.id) }
+        if isOffline {
+            for message in targets {
+                let name = message.title.flatMap { $0.isEmpty ? nil : $0 } ?? topic
+                center.enqueueDraft(
+                    OfflineDraft(
+                        serviceID: "chuanyan",
+                        kind: .chuanyanDelete,
+                        title: "删除消息：\(name)",
+                        payload: ["topic": message.topic ?? topic, "id": message.id]
+                    ))
+            }
+            messages.removeAll { selectedIDs.contains($0.id) }
+            searchResults.removeAll { selectedIDs.contains($0.id) }
+            selectedIDs.removeAll()
+            await saveCache()
+            return
+        }
         isBatchBusy = true
         defer { isBatchBusy = false }
         do {
@@ -354,10 +383,21 @@ final class ChuanyanModel {
         }
     }
 
-    func markAllRead() async {
+    func markAllRead(isOffline: Bool = false) async {
         guard let topic = selectedTopic else { return }
         let unreadIDs = messages.filter { !$0.isRead }.map(\.id)
         guard !unreadIDs.isEmpty else { return }
+        if isOffline {
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "chuanyan",
+                kind: .chuanyanMarkRead,
+                title: "标记已读 \(unreadIDs.count) 条消息",
+                payload: ["ids": unreadIDs.joined(separator: "\u{1F}")]
+            ))
+            markLocallyRead(Set(unreadIDs))
+            await saveCache()
+            return
+        }
         do {
             try await client.markRead(ids: unreadIDs)
             for index in messages.indices {
@@ -375,8 +415,22 @@ final class ChuanyanModel {
         }
     }
 
-    func delete(_ message: ChuanyanMessage) async {
+    func delete(_ message: ChuanyanMessage, isOffline: Bool = false) async {
         guard let topic = message.topic ?? selectedTopic else { return }
+        if isOffline {
+            let name = message.title.flatMap { $0.isEmpty ? nil : $0 } ?? topic
+            center.enqueueDraft(
+                OfflineDraft(
+                    serviceID: "chuanyan",
+                    kind: .chuanyanDelete,
+                    title: "删除消息：\(name)",
+                    payload: ["topic": topic, "id": message.id]
+                ))
+            messages.removeAll { $0.id == message.id }
+            searchResults.removeAll { $0.id == message.id }
+            await saveCache()
+            return
+        }
         do {
             try await client.delete(topic: topic, id: message.id)
             messages.removeAll { $0.id == message.id }
@@ -389,7 +443,7 @@ final class ChuanyanModel {
     }
 
     /// 发布消息。成功返回 nil，失败返回错误文案。
-    func publish(_ draft: ChuanyanPublishDraft) async -> String? {
+    func publish(_ draft: ChuanyanPublishDraft, isOffline: Bool = false) async -> String? {
         let trimmedTopic = draft.topic.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedMessage = draft.message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTopic.isEmpty else { return "请选择一个主题" }
@@ -407,6 +461,26 @@ final class ChuanyanModel {
             normalized.idempotencyKey = key
         } else {
             normalized.idempotencyKey = nil
+        }
+        if isOffline {
+            // 补发可能遇到超时重试；离线入队时补一个幂等键，让服务端能去重。
+            if normalized.idempotencyKey == nil { normalized.idempotencyKey = UUID().uuidString }
+            center.enqueueDraft(OfflineDraft(
+                serviceID: "chuanyan",
+                kind: .chuanyanPublish,
+                title: "发布消息：\(normalized.topic)",
+                payload: [
+                    "topic": normalized.topic,
+                    "title": normalized.title,
+                    "message": normalized.message,
+                    "priority": String(normalized.priority),
+                    "kind": normalized.kind,
+                    "tags": normalized.tags.joined(separator: "\u{1F}"),
+                    "click": normalized.click ?? "",
+                    "idempotency_key": normalized.idempotencyKey ?? "",
+                ]
+            ))
+            return nil
         }
         do {
             try await client.publish(normalized)

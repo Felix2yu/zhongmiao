@@ -69,7 +69,7 @@ struct QingyeScreen: View {
                             }
                         }
                     } footer: {
-                        Text("离线期间的养护记录先存在本机，联网后自动写回青野。")
+                        Text("离线期间的养护、任务完成与推迟先存在本机，联网后自动写回青野。")
                     }
                 }
 
@@ -351,10 +351,19 @@ struct QingyeScreen: View {
                             }
                         },
                         onComplete: { note in
-                            Task { await store.complete(task, note: note) }
+                            Task {
+                                await store.complete(task, note: note, isOffline: !model.network.isOnline)
+                            }
                         },
                         onPostpone: { days, note in
-                            Task { await store.postpone(task, days: days, note: note) }
+                            Task {
+                                await store.postpone(
+                                    task,
+                                    days: days,
+                                    note: note,
+                                    isOffline: !model.network.isOnline
+                                )
+                            }
                         }
                     )
                 }

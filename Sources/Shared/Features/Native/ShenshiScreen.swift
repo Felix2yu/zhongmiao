@@ -71,6 +71,8 @@ struct ShenshiScreen: View {
                         IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "shenshi")) {
                             Task { await store.center.flushOfflineDrafts() }
                         }
+                    } footer: {
+                        Text("离线期间的任务、编辑、完成与打卡先存在本机，联网后自动补发。")
                     }
                 }
 
@@ -225,7 +227,9 @@ struct ShenshiScreen: View {
                     }
                 ) {
                     Button("完成") {
-                        Task { actionError = await store.batch("complete") }
+                        Task {
+                            actionError = await store.batch("complete", isOffline: !model.network.isOnline)
+                        }
                     }
                     .zmFont(.caption)
                     .disabled(store.selectedIDs.isEmpty || store.isBatchBusy)
@@ -243,7 +247,9 @@ struct ShenshiScreen: View {
             titleVisibility: .visible
         ) {
             Button("删除", role: .destructive) {
-                Task { actionError = await store.batch("delete") }
+                Task {
+                    actionError = await store.batch("delete", isOffline: !model.network.isOnline)
+                }
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -292,7 +298,9 @@ struct ShenshiScreen: View {
             presenting: pendingDelete
         ) { task in
             Button("删除", role: .destructive) {
-                Task { actionError = await store.delete(task) }
+                Task {
+                    actionError = await store.delete(task, isOffline: !model.network.isOnline)
+                }
             }
             Button("取消", role: .cancel) {}
         } message: { task in

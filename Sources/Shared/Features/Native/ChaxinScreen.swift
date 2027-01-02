@@ -61,7 +61,7 @@ struct ChaxinScreen: View {
                         }
                     }
                 } footer: {
-                    Text("离线期间添加的仓库先存在本机，联网后自动写回茶心。")
+                    Text("离线期间的添加、监控开关、删除与重发先存在本机，联网后自动写回茶心。")
                 }
             }
 
@@ -401,6 +401,19 @@ struct ChaxinScreen: View {
 
     private func setMonitored(_ repo: ChaxinRepo, _ monitored: Bool) async {
         guard !busyRepoIDs.contains(repo.id) else { return }
+        if !model.network.isOnline {
+            model.integrations.enqueueDraft(OfflineDraft(
+                serviceID: "chaxin",
+                kind: .chaxinSetMonitored,
+                title: "\(monitored ? "恢复监控" : "暂停监控")：\(repo.fullName)",
+                payload: ["id": String(repo.id), "monitored": monitored ? "1" : "0"]
+            ))
+            actionNote =
+                monitored
+                ? "已离线保存，联网后恢复监控 \(repo.fullName)"
+                : "已离线保存，联网后暂停监控 \(repo.fullName)"
+            return
+        }
         busyRepoIDs.insert(repo.id)
         actionError = nil
         actionNote = nil
@@ -416,6 +429,16 @@ struct ChaxinScreen: View {
 
     private func deleteRepo(_ repo: ChaxinRepo) async {
         guard !busyRepoIDs.contains(repo.id) else { return }
+        if !model.network.isOnline {
+            model.integrations.enqueueDraft(OfflineDraft(
+                serviceID: "chaxin",
+                kind: .chaxinDeleteRepo,
+                title: "删除仓库：\(repo.fullName)",
+                payload: ["id": String(repo.id)]
+            ))
+            actionNote = "已离线保存，联网后删除 \(repo.fullName)"
+            return
+        }
         busyRepoIDs.insert(repo.id)
         actionError = nil
         actionNote = nil
@@ -430,6 +453,16 @@ struct ChaxinScreen: View {
     }
 
     private func retry(_ notification: ChaxinNotification) async {
+        if !model.network.isOnline {
+            model.integrations.enqueueDraft(OfflineDraft(
+                serviceID: "chaxin",
+                kind: .chaxinRetryNotification,
+                title: "重发通知 #\(notification.id)",
+                payload: ["id": String(notification.id)]
+            ))
+            actionNote = "已离线保存，联网后重发通知"
+            return
+        }
         isWorking = true
         actionError = nil
         actionNote = nil

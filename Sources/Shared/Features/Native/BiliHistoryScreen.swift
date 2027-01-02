@@ -108,7 +108,7 @@ struct BiliHistoryScreen: View {
                         }
                     }
                 } footer: {
-                    Text("离线期间删除的记录先在本机隐藏，联网后自动提交到哔哩。")
+                    Text("离线期间的删除与备注先存在本机，联网后自动提交到哔哩。")
                 }
             }
 
@@ -616,6 +616,17 @@ private struct BiliVideoDetailSheet: View {
 
     private func saveRemark(bvid: String) async {
         guard let viewAt = record.viewAt, viewAt > 0, !isSavingRemark else { return }
+        let trimmed = remark.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !model.network.isOnline {
+            model.integrations.enqueueDraft(OfflineDraft(
+                serviceID: "bili-history",
+                kind: .biliHistoryRemark,
+                title: "保存备注：\(record.title)",
+                payload: ["bvid": bvid, "view_at": String(viewAt), "remark": trimmed]
+            ))
+            remarkNote = "已离线保存，联网后自动提交"
+            return
+        }
         isSavingRemark = true
         remarkNote = nil
         defer { isSavingRemark = false }
@@ -623,7 +634,7 @@ private struct BiliVideoDetailSheet: View {
             try await BiliHistoryClient(baseURL: baseURL).updateRemark(
                 bvid: bvid,
                 viewAt: viewAt,
-                remark: remark.trimmingCharacters(in: .whitespacesAndNewlines)
+                remark: trimmed
             )
             remarkNote = "已保存"
         } catch {

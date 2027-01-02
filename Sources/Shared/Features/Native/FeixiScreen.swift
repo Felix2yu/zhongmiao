@@ -83,6 +83,19 @@ struct FeixiScreen: View {
                 }
             }
 
+            if !store.center.drafts(for: "feixi").isEmpty {
+                Section {
+                    IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "feixi")) {
+                        Task {
+                            await store.center.flushOfflineDrafts()
+                            await store.refresh()
+                        }
+                    }
+                } footer: {
+                    Text("离线期间的暂停/恢复先存在本机，联网后自动提交。")
+                }
+            }
+
             Section {
                 filterBar
                     .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
@@ -603,6 +616,17 @@ private struct FeixiCheckDetailScreen: View {
 
     private func togglePause(_ check: FeixiCheck) async {
         guard !isWorking else { return }
+        if !model.network.isOnline {
+            store.center.enqueueDraft(OfflineDraft(
+                serviceID: "feixi",
+                kind: check.isPaused ? .feixiResume : .feixiPause,
+                title: "\(check.isPaused ? "恢复" : "暂停")监控：\(check.name)",
+                payload: ["uuid": check.uuid]
+            ))
+            actionNote =
+                check.isPaused ? "已离线保存，联网后恢复监控" : "已离线保存，联网后暂停监控"
+            return
+        }
         isWorking = true
         actionError = nil
         actionNote = nil

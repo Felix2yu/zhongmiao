@@ -47,6 +47,19 @@ struct ChuanyanScreen: View {
                     }
                 }
 
+                if !store.center.drafts(for: "chuanyan").isEmpty {
+                    Section {
+                        IntegrationOfflineDraftBanner(drafts: store.center.drafts(for: "chuanyan")) {
+                            Task {
+                                await store.center.flushOfflineDrafts()
+                                await store.refresh()
+                            }
+                        }
+                    } footer: {
+                        Text("离线期间的已读、删除与发布先存在本机，联网后自动提交。")
+                    }
+                }
+
                 Section {
                     topicChips
                         .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
@@ -73,7 +86,7 @@ struct ChuanyanScreen: View {
                             Spacer()
                             if store.query.isEmpty, store.messages.contains(where: { !$0.isRead }) {
                                 Button("全部标记已读") {
-                                    Task { await store.markAllRead() }
+                                    Task { await store.markAllRead(isOffline: !model.network.isOnline) }
                                 }
                                 .zmFont(.caption)
                                 .buttonStyle(.borderless)
@@ -201,7 +214,7 @@ struct ChuanyanScreen: View {
                         .zmFont(.caption, monospacedDigit: true)
                     Spacer()
                     Button("标记已读") {
-                        Task { await store.markReadSelected() }
+                        Task { await store.markReadSelected(isOffline: !model.network.isOnline) }
                     }
                     .disabled(store.selectedIDs.isEmpty || store.isBatchBusy)
                     Button("删除", role: .destructive) {
@@ -241,7 +254,7 @@ struct ChuanyanScreen: View {
                 topics: store.topics,
                 selectedTopic: store.selectedTopic
             ) { draft in
-                await store.publish(draft)
+                await store.publish(draft, isOffline: !model.network.isOnline)
             }
         }
         .inAppBrowser($browserTarget)
@@ -267,7 +280,7 @@ struct ChuanyanScreen: View {
             titleVisibility: .visible
         ) {
             Button("删除", role: .destructive) {
-                Task { await store.deleteSelected() }
+                Task { await store.deleteSelected(isOffline: !model.network.isOnline) }
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -503,7 +516,7 @@ struct ChuanyanScreen: View {
                     .buttonStyle(.borderless)
                     .foregroundStyle(.tint)
                     Button("删除", role: .destructive) {
-                        Task { await store.delete(message) }
+                        Task { await store.delete(message, isOffline: !model.network.isOnline) }
                     }
                     .zmFont(.caption)
                     .buttonStyle(.borderless)
