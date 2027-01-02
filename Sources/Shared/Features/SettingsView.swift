@@ -188,7 +188,7 @@ struct SettingsView: View {
 
                 MacSettingsRow(title: "实时流") {
                     Text(model.chuanyanStreamStatusText)
-                        .foregroundStyle(model.chuanyanStreamConnected ? .secondary : .orange)
+                        .foregroundStyle(model.chuanyanStreamConnected ? Color.secondary : Color.orange)
                 }
 
                 if let last = model.lastBackgroundSyncAt {
