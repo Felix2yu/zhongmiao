@@ -105,6 +105,13 @@ Authorization: Bearer <令牌>
 相对路径用传言地址补齐，非图片附件（PDF、音频等）直接忽略。
 图片下载失败不影响消息本身。
 
+**正文 Markdown**：传言消息正文按 Markdown 渲染（`Sources/Shared/App/MarkdownText.swift`）。
+收件箱行内用紧凑模式：粗体/斜体/删除线/行内代码/链接照常显示，标题与列表降成可读的
+线性文本，整段仍受 3 行上限约束；传言原生页展开消息与消息详情用完整块级排版
+（标题、列表、引用、代码块、分隔线）。消息入库仍保存原始 Markdown，仅在展示时解析；
+系统通知（`UNNotificationContent.body`）只支持纯文本，投递前会去掉 Markdown 标记，
+不会在锁屏/横幅里露出 `**` 或链接地址。
+
 ### 独立订阅（App 内一键订阅）
 
 「设置 → 传言主题」直接读 `GET <传言地址>/api/v1/hub/topics`（需要 `subscribe` 权限的令牌，

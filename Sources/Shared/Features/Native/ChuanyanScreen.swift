@@ -477,7 +477,7 @@ struct ChuanyanScreen: View {
                                 .foregroundStyle(.tertiary)
                         }
                     }
-                    Text(message.message ?? "")
+                    MarkdownText(source: message.message ?? "", style: expanded ? .full : .compact)
                         .zmFont(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(expanded ? nil : 3)
@@ -662,6 +662,11 @@ private struct ChuanyanMessageDetailSheet: View {
     let message: ChuanyanMessage
     let onOpenLink: (URL) -> Void
 
+    private var detailBody: String {
+        guard let text = message.message, !text.isEmpty else { return "（无正文）" }
+        return text
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -670,7 +675,7 @@ private struct ChuanyanMessageDetailSheet: View {
                         Text(title)
                             .zmFont(.headline)
                     }
-                    Text(message.message?.isEmpty == false ? message.message! : "（无正文）")
+                    MarkdownText(source: detailBody)
                         .zmFont(.subheadline)
                         .textSelection(.enabled)
                 } header: {

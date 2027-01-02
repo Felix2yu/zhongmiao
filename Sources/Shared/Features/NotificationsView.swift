@@ -195,11 +195,18 @@ struct NotificationsView: View {
                     }
 
                     if !item.body.isEmpty {
-                        Text(item.body)
-                            .zmFont(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if item.isFromChuanyan {
+                            MarkdownText(source: item.body, style: .compact)
+                                .zmFont(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(3)
+                        } else {
+                            Text(item.body)
+                                .zmFont(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
 
                     HStack(spacing: 6) {

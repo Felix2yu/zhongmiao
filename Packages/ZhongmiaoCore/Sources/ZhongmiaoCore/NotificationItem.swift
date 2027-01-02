@@ -107,6 +107,12 @@ public struct NotificationItem: Codable, Identifiable, Hashable, Sendable {
         self.chuanyanTopic = chuanyanTopic
     }
 
+    /// 是否来自传言（应用通道或独立订阅的 `chuanyan:<topic>`）。
+    /// 传言消息正文可能是 Markdown，展示时据此渲染富文本。
+    public var isFromChuanyan: Bool {
+        source == .chuanyan || serviceID == "chuanyan" || ChuanyanTopic.isStandaloneServiceID(serviceID)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, serviceID, title, body, createdAt, url, iconURL, priority, source
         case isRead, deliveredAt, receivedAt

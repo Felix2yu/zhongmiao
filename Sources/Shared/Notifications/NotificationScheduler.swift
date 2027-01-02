@@ -89,7 +89,8 @@ final class NotificationScheduler: @unchecked Sendable {
         for item in items {
             let content = UNMutableNotificationContent()
             content.title = item.title
-            content.body = item.body
+            // 系统通知只支持纯文本：传言正文可能是 Markdown，转成可读文本再投递。
+            content.body = item.isFromChuanyan ? MarkdownText.plainText(from: item.body) : item.body
             content.subtitle = serviceNames[item.serviceID] ?? ""
             content.threadIdentifier = item.serviceID
             content.categoryIdentifier = Self.categoryIdentifier
