@@ -1212,7 +1212,7 @@ final class AppModel {
             guard !targets.isEmpty else { return }
             for (serviceID, target) in targets {
                 guard self.chargingWaitActive else { return }
-                let since = await self.engine.chuanyanCursorSeconds(serviceID: serviceID) ?? 0
+                let since = (await self.engine.chuanyanCursorSeconds(serviceID: serviceID)) ?? 0
                 guard self.chargingWaitActive else { return }
                 self.chargingWait.submit(
                     ChuanyanWaitChain.Plan(

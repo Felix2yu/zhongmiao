@@ -95,11 +95,14 @@ struct NotificationLedgerTests {
         let t1 = Date(timeIntervalSince1970: 1_700_000_000)
 
         // 没有游标时回拨是空操作（不能凭空造出游标）。
-        #expect(!ledger.rewindCursor(serviceID: "chuanyan|chuanyan", to: t1))
+        let rewoundWithoutCursor = ledger.rewindCursor(serviceID: "chuanyan|chuanyan", to: t1)
+        #expect(!rewoundWithoutCursor)
 
         ledger.advanceCursor(serviceID: "chuanyan|chuanyan", to: t1.addingTimeInterval(3600))
-        #expect(!ledger.rewindCursor(serviceID: "chuanyan|chuanyan", to: t1.addingTimeInterval(7200)))
-        #expect(ledger.rewindCursor(serviceID: "chuanyan|chuanyan", to: t1))
+        let rewoundForward = ledger.rewindCursor(serviceID: "chuanyan|chuanyan", to: t1.addingTimeInterval(7200))
+        #expect(!rewoundForward)
+        let rewoundBackward = ledger.rewindCursor(serviceID: "chuanyan|chuanyan", to: t1)
+        #expect(rewoundBackward)
         #expect(ledger.cursor(for: "chuanyan|chuanyan") == t1)
     }
 
